@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{使用指南}
-\renewcommand{\LyraVersion}{1.1.0}
+\renewcommand{\LyraVersion}{1.2.0}
 
 \begin{document}
 
@@ -70,7 +70,7 @@ Lyra 对源文件只读：不移动、不改名、不写入标签。所有曲库
 
 \subsection{播放模式与进度}
 
-播放条最左按钮循环切换：顺序播放、随机播放、列表循环、单曲循环。拖动进度条可以跳转；\code{Left}、\code{Right} 快退/快进 5 秒。
+播放条最左的模式图标点开是四项菜单：顺序播放、列表循环、单曲循环、随机播放。当前模式会打勾，选择后立即生效并写入设置。拖动进度条可以跳转；\code{Left}、\code{Right} 快退/快进 5 秒。
 
 \section{找到音乐}
 
@@ -115,12 +115,13 @@ Lyra 对源文件只读：不移动、不改名、不写入标签。所有曲库
   \item 它不跟着主界面走：主界面收进托盘、最小化、被别的窗口盖住，歌词照常在。
   \item 按住任意位置拖动。位置、大小、字号都记着，下次启动回到原处；副屏也认得。
   \item 双击暂停/继续；右键出菜单：播放、上一首、下一首、锁定、字号、显示播放器、关闭。
-  \item 锁定后窗口对鼠标完全透明，点桌面不会点到它。解锁用同一个 \code{Ctrl+Alt+L}，或托盘菜单。
+  \item 非锁定状态底部有一条控制栏：可拖动的进度条、当前时间/总时长、上一首、播放/暂停、下一首；锁定后自动收起，保持纯歌词穿透。
+  \item 锁定后窗口对鼠标完全透明，点桌面不会点到它。解锁用同一个 \code{Ctrl+Alt+L}，窗口内按 \code{Esc}，或点播放条上的锁图标。
   \item 字号 18--72px；右键菜单、设置 → 外观、托盘右键都能调。
 \end{itemize}
 
-\begin{lyratip}[没有歌词时]
-会显示当前曲名，并提示把同名 \code{.lrc} 放在音频旁边。文件名必须与音频一致，扩展名是 \code{.lrc}。
+\begin{lyratip}[纯音乐]
+不会显示失败提示。歌词窗会显示当前曲名和“纯音乐 · 请欣赏”，右栏歌词面板也会显示同一句；需要逐行歌词时，把同名 \code{.lrc} 放在音频旁边即可。
 \end{lyratip}
 
 \section{视频}
