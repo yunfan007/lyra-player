@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
 import type { FfmpegStatus } from '@shared/types'
@@ -98,6 +99,269 @@ export function getFfmpegStatus(force = false): FfmpegStatus {
     ffprobe: { available: Boolean(paths.ffprobe), path: paths.ffprobe }
   }
   return cached
+}
+
+/**
+ * 音频元数据兜底通道。ffprobe 只读容器/流头，不解码 PCM；
+ * 但它每首歌都要起一个子进程，所以主解析仍交给 metadata.ts 的进程内解析，
+ * 这里只在主解析抛错或读不到标签时使用。
+ */
+export interface AudioProbe {
+  durationMs: number
+  bitrate: number | null
+  sampleRate: number | null
+  channels: number | null
+  codec: string
+  title: string
+  artist: string
+  album: string
+  albumArtist: string
+  trackNo: number | null
+  discNo: number | null
+  year: number | null
+  genre: string
+  hasCover: boolean
+}
+
+interface ProbeStream {
+  codec_type?: string
+  codec_name?: string
+  bit_rate?: string
+  sample_rate?: string
+  channels?: number
+  duration?: string
+  disposition?: { attached_pic?: number }
+  tags?: Record<string, unknown>
+}
+
+interface ProbeFormat {
+  format_name?: string
+  duration?: string
+  bit_rate?: string
+  tags?: Record<string, unknown>
+}
+
+interface ProbeJson {
+  streams?: ProbeStream[]
+  format?: ProbeFormat
+}
+
+/**
+ * 跑一次 ffprobe 并返回 JSON。和视频探测一样，坏文件可能让进程挂住，
+ * 所以必须带超时并主动 kill；任何异常都返回 null，让上层走兜底。
+ */
+function runFfprobeJson(filePath: string, args: string[], timeoutMs: number): Promise<ProbeJson | null> {
+  const { ffprobe } = getToolPaths()
+  if (!ffprobe) return Promise.resolve(null)
+
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const done = (value: ProbeJson | null): void => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve(value)
+    }
+
+    let proc: ReturnType<typeof spawn>
+    try {
+      proc = spawn(ffprobe, ['-v', 'error', ...args, '-of', 'json', filePath], { windowsHide: true })
+    } catch {
+      done(null)
+      return
+    }
+
+    timer = setTimeout(() => {
+      try {
+        proc.kill()
+      } catch {
+        // 已退出
+      }
+      done(null)
+    }, timeoutMs)
+
+    let out = ''
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8')
+    })
+    proc.on('error', () => done(null))
+    proc.on('close', () => {
+      try {
+        done(JSON.parse(out) as ProbeJson)
+      } catch {
+        done(null)
+      }
+    })
+  })
+}
+
+/** ffprobe 的 tag key 大小写不统一（ID3 常见全大写，MP4 常见小写），统一成小写查。 */
+function lowerTags(tags: Record<string, unknown> | undefined): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const [key, value] of Object.entries(tags ?? {})) {
+    if (typeof value === 'string') {
+      const trimmed = value.trim()
+      if (trimmed) map.set(key.toLowerCase(), trimmed)
+    } else if (Array.isArray(value)) {
+      const joined = value.filter((item): item is string => typeof item === 'string').join(' / ').trim()
+      if (joined) map.set(key.toLowerCase(), joined)
+    }
+  }
+  return map
+}
+
+function tagValue(tags: Map<string, string>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = tags.get(key)
+    if (value) return value
+  }
+  return ''
+}
+
+/** `1/12`、`01`、`1` 都只取前面的曲号/碟号；解析不出来就当没有。 */
+function parseIndex(value: string): number | null {
+  const match = value.match(/^\s*(\d+)/)
+  if (!match) return null
+  const number = Number.parseInt(match[1], 10)
+  return Number.isFinite(number) && number > 0 ? number : null
+}
+
+/** 日期可能是 `2024`、`2024-05-01`、`2024/05/01`，只取四位年份。 */
+function parseYear(value: string): number | null {
+  const match = value.match(/(?:19|20)\d{2}/)
+  if (!match) return null
+  const year = Number.parseInt(match[0], 10)
+  return Number.isFinite(year) ? year : null
+}
+
+/**
+ * 音频解析主路径：ffprobe 一次拿齐格式、流参数和标签。
+ * 不读封面二进制；只根据 attached_pic 标记告诉调用方「要不要再抽封面」。
+ */
+export async function probeAudioMeta(filePath: string): Promise<AudioProbe | null> {
+  const data = await runFfprobeJson(filePath, ['-show_format', '-show_streams'], 15_000)
+  if (!data) return null
+
+  const streams = data.streams ?? []
+  const audio = streams.find((stream) => stream.codec_type === 'audio')
+  const formatTags = lowerTags(data.format?.tags)
+  const streamTags = lowerTags(audio?.tags)
+  // 容器级标签优先，流级标签补缺；同名时保留容器级，避免 MP4 的 stream tag 覆盖专辑信息。
+  const tags = new Map(formatTags)
+  for (const [key, value] of streamTags) {
+    if (!tags.has(key)) tags.set(key, value)
+  }
+
+  const durationSec = Number.parseFloat(data.format?.duration ?? audio?.duration ?? '0')
+  // 优先用音频流码率：MP3/FLAC 的 format.bit_rate 会把内嵌封面也算进去，显示会偏大。
+  const bitrateRaw = audio?.bit_rate ?? data.format?.bit_rate
+  const sampleRateRaw = audio?.sample_rate
+  const title = tagValue(tags, 'title')
+  const artist = tagValue(tags, 'artist', 'album_artist', 'albumartist', 'album artist')
+  const albumArtist = tagValue(tags, 'album_artist', 'albumartist', 'album artist') || artist
+
+  return {
+    durationMs: Number.isFinite(durationSec) ? Math.round(durationSec * 1000) : 0,
+    bitrate: bitrateRaw ? Number.parseInt(bitrateRaw, 10) || null : null,
+    sampleRate: sampleRateRaw ? Number.parseInt(sampleRateRaw, 10) || null : null,
+    channels: audio?.channels ?? null,
+    codec: (audio?.codec_name ?? data.format?.format_name ?? '').toUpperCase(),
+    title,
+    artist,
+    album: tagValue(tags, 'album'),
+    albumArtist,
+    trackNo: parseIndex(tagValue(tags, 'track', 'tracknumber')),
+    discNo: parseIndex(tagValue(tags, 'disc', 'discnumber')),
+    year: parseYear(tagValue(tags, 'date', 'year', 'originaldate')),
+    genre: tagValue(tags, 'genre'),
+    hasCover: streams.some(
+      (stream) => stream.codec_type === 'video' && Number(stream.disposition?.attached_pic ?? 0) === 1
+    )
+  }
+}
+
+/**
+ * 把音频内嵌封面抽成 JPEG 并直接存进封面缓存。
+ *
+ * 只会在 ffprobe 报告 attached_pic 时调用；没有封面、解码失败或超过 20 MB 都返回 null。
+ * ffmpeg 的 stderr 必须丢弃，否则大封面写满管道会把子进程卡住。
+ */
+export async function extractEmbeddedCover(filePath: string): Promise<string | null> {
+  const { ffmpeg } = getToolPaths()
+  if (!ffmpeg) return null
+
+  const target = join(
+    tmpdir(),
+    `lyra-cover-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`
+  )
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const ok = await new Promise<boolean>((resolve) => {
+    let settled = false
+    const done = (value: boolean): void => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve(value)
+    }
+
+    let proc: ReturnType<typeof spawn>
+    try {
+      proc = spawn(
+        ffmpeg,
+        [
+          '-hide_banner',
+          '-nostdin',
+          '-y',
+          '-i',
+          filePath,
+          '-map',
+          '0:v:0',
+          '-frames:v',
+          '1',
+          '-c:v',
+          'mjpeg',
+          '-q:v',
+          '3',
+          target
+        ],
+        { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] }
+      )
+    } catch {
+      done(false)
+      return
+    }
+
+    timer = setTimeout(() => {
+      try {
+        proc.kill()
+      } catch {
+        // 已退出
+      }
+      done(false)
+    }, 20_000)
+
+    proc.on('error', () => done(false))
+    proc.on('close', (code) => done(code === 0 && existsSync(target)))
+  })
+
+  if (!ok) return null
+  try {
+    const data = readFileSync(target)
+    if (data.byteLength > 0 && data.byteLength <= 20 * 1024 * 1024) {
+      return saveCoverBuffer(data, 'image/jpeg')
+    }
+  } catch {
+    // 临时文件读不到就按无封面处理
+  } finally {
+    try {
+      unlinkSync(target)
+    } catch {
+      // 没生成过就算了
+    }
+  }
+  return null
 }
 
 export interface VideoProbe {
