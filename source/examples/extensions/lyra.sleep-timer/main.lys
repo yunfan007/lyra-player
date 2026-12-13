@@ -1,0 +1,35 @@
+# 示例扩展 2：命令 + 播放器控制 + 定时器。
+#
+# Lys 里没有 setTimeout / Promise，也没有 Node。
+# 唯一能让"过一会儿再做点什么"的办法是 lyra.timer，
+# 定时器归宿主管，扩展被停用时会一起清掉。
+
+let minutes = 45;
+let deadline = 0;
+let ticker = 0;
+
+fn finish() {
+  lyra.timer.cancel(ticker);
+  set ticker = 0;
+  let state = lyra.player.state();
+  if (state.playing) {
+    lyra.player.pause();
+    lyra.ui.toast('睡眠定时器：已暂停');
+  } else {
+    lyra.ui.toast('睡眠定时器：到点了，当时没在放');
+  }
+}
+
+fn check() {
+  if (lyra.now() < deadline) { return; }
+  finish();
+}
+
+fn arm() {
+  set deadline = lyra.now() + minutes * 60000;
+  if (ticker != 0) { lyra.timer.cancel(ticker); }
+  set ticker = lyra.timer.every(1000, check);
+  lyra.ui.toast(str(minutes) + ' 分钟后暂停');
+}
+
+lyra.ui.command('sleep-45', str(minutes) + ' 分钟后暂停', arm);

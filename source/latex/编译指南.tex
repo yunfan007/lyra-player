@@ -1,0 +1,529 @@
+\documentclass[11pt,a4paper,fontset=windows]{ctexart}
+\usepackage{lyra-doc}
+\renewcommand{\LyraDocKind}{编译指南}
+\renewcommand{\LyraVersion}{1.0.0}
+
+\begin{document}
+
+\lyracover{编译指南}{从一台干净的 Windows，到两个能发出去的包}{写给要改代码、要重新打包的人}
+
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\section{你会得到什么}
+
+在当前目录执行 \code{npm run pack:win}，\code{release\textbackslash} 里会出现：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+产物 & 说明 \\
+\midrule
+\code{Lyra-<版本>-Setup.exe} & 安装版。Rust 原生安装器，可选安装目录，开始菜单与桌面快捷方式，卸载走系统设置 \\
+\code{Lyra-<版本>-portable-x64.exe} & 便携版自解压单文件，不安装、不写注册表 \\
+\code{Lyra-<版本>-portable-x64.zip} & 对外分发的便携包，内含 exe、README、LICENSE \\
+\code{win-unpacked\textbackslash} & 未打包的绿色目录，也是 Rust 安装器的负载来源 \\
+\code{installer\textbackslash target\textbackslash release\textbackslash} & \code{lyra-setup.exe}、\code{lyra-uninstall.exe}、\code{lyra-pack.exe} \\
+\bottomrule
+\end{tabularx}
+
+安装版与便携版使用同一份 \code{out/}、同一套 \code{resources/}，区别只在\textbf{外层壳}和\textbf{数据目录策略}。安装版的外层壳不再是 NSIS，而是 \code{installer/} 里的 Rust 程序；它把 \code{win-unpacked\textbackslash} 压成 zip 追加到自己末尾，运行时再解压。
+
+\begin{lyratip}[NSIS 已移除]
+\code{electron-builder.yml} 的 \code{win.target} 只保留 \code{portable}。\code{electron-builder --win} 负责生成 \code{win-unpacked\textbackslash} 和便携版 exe；安装版由 \code{scripts/build-installer.ps1} 调 \code{lyra-pack} 生成。不要再去 \code{npx electron-builder --win nsis}。
+\end{lyratip}
+
+\section{环境要求}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+项目 & 要求 \\
+\midrule
+系统 & Windows 10 / 11 x64。本仓库只在 x64 上验证；ARM64 需要另加目标并重编原生模块 \\
+PowerShell & 7.x。本文命令都在 pwsh 7 下跑过 \\
+Node.js & 20 LTS 以上，建议 22.x。本次打包使用 v22.23.2 \\
+npm & 随 Node 附带；仓库有 \code{package-lock.json}，优先 \code{npm ci} \\
+VS Build Tools & 含「使用 C++ 的桌面开发」工作负载；\code{better-sqlite3}、C++ 嗅探器和 Rust 的 MSVC 链接都要用 \\
+Rust & stable，目标 \code{x86\_64-pc-windows-msvc}；安装器用 \\
+Windows SDK & 提供 \code{rc.exe}，编译安装器图标与 manifest；通常随 VS Build Tools 安装 \\
+Python & 3.9--3.13；\code{node-gyp} 11.x 已兼容 Python 3.13 \\
+磁盘 & 约 2 GB（依赖、Electron、两份产物） \\
+网络 & 首次安装依赖需要；之后可以完全离线 \\
+\bottomrule
+\end{tabularx}
+
+只运行安装包的用户不需要装任何东西，也不需要联网。上面这些只针对\textbf{从源码构建}。
+
+\section{首次准备}
+
+\begin{lstlisting}
+npm ci
+npx electron-builder install-app-deps
+\end{lstlisting}
+
+\code{npm ci} 严格按 lockfile 安装，比 \code{npm install} 更适合发版。\code{install-app-deps} 会用当前 Electron 的 ABI 重建 \code{better-sqlite3}。
+
+\code{.npmrc} 已把 registry、Electron 二进制、electron-builder 的打包工具指到国内镜像；Rust 依赖走 Cargo 默认源，首次 \code{cargo build} 需要能访问 crates.io：
+
+\begin{lstlisting}
+registry=https://registry.npmmirror.com/
+electron_mirror=https://npmmirror.com/mirrors/electron/
+electron_builder_binaries_mirror=https://npmmirror.com/mirrors/electron-builder-binaries/
+\end{lstlisting}
+
+公司网络或代理下，先把这三个地址换成能通的源，或按第 \ref{sec:offline} 节做离线缓存。Rust 侧可以提前 \code{cargo fetch --manifest-path installer/Cargo.toml}，或把 \code{CARGO\_HOME} 指向已有缓存。
+
+安装器还要求能找到 \code{rc.exe}。\code{build.rs} 会先看 \code{RC\_EXE} 环境变量，再查 PATH，最后扫描 \code{\%ProgramFiles(x86)\%\textbackslash Windows Kits\textbackslash 10\textbackslash bin\textbackslash *\textbackslash x64\textbackslash rc.exe}。找不到也能编译，只是 exe 不带图标。
+
+\section{开发模式}
+
+\begin{lstlisting}
+npm run dev
+\end{lstlisting}
+
+\code{electron-vite} 会同时监听主进程、preload 和渲染层。渲染层有 HMR；主进程改动会自动重启 Electron。
+
+\begin{itemize}
+  \item 源码入口：\code{src/main/index.ts}、\code{src/preload/*}、\code{src/renderer/index.html}
+  \item 构建产物：\code{out/}，不要手改，每次 \code{dev} / \code{build} 都会覆盖
+  \item 开发时 \code{process.cwd()} 就是仓库根，TestMode 会在这里找 \code{Authority}
+  \item 调试入口只有 TestMode；\code{F12}、\code{Ctrl+Shift+I} 和远程调试端口都被关掉
+\end{itemize}
+
+\section{质量门禁}
+
+发版前把这四条跑干净，再动打包命令：
+
+\begin{lstlisting}
+npm run typecheck
+npm run lint
+npx vitest run
+npm run build
+\end{lstlisting}
+
+对应结果：13 个测试文件、109 条用例全绿；\code{out/main/index.js}、\code{out/preload/*}、\code{out/renderer/*} 都能正常产出。
+
+\begin{lyratip}[为什么单测不碰数据库]
+\code{npm test} 只跑纯函数与纯逻辑：Lys 解释器、LRC、命名模板、校验表、封面路径、\code{Authority} 校验等。它不启动 Electron，也不需要显示器。主进程的 \code{db.ts} 依赖 Electron ABI 的 \code{better\_sqlite3.node}，塞进系统 Node 的 vitest 会直接报 ABI 不匹配。
+\end{lyratip}
+
+\section{打包}
+
+\subsection{一次出两个包}
+
+\begin{lstlisting}
+npm run pack:win
+\end{lstlisting}
+
+它等价于：
+
+\begin{lstlisting}
+npm run build:native
+npm run build
+electron-builder --win
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1
+\end{lstlisting}
+
+\code{electron-builder.yml} 的 \code{win.target} 只写 \code{portable}，所以 builder 会产出 \code{win-unpacked\textbackslash} 和便携版 exe；最后一步 \code{build-installer.ps1} 编译 Rust 安装器、把 \code{win-unpacked\textbackslash} 追加进去，并用便携版 exe 重新压 zip。
+
+只出便携版：
+
+\begin{lstlisting}
+npx electron-builder --win portable
+\end{lstlisting}
+
+只重打安装器（源码没改，或只改了 \code{installer/}）：
+
+\begin{lstlisting}
+powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -SkipCargo
+\end{lstlisting}
+
+只重新编译安装器、不重打负载：
+
+\begin{lstlisting}
+cargo build --release --manifest-path installer/Cargo.toml
+\end{lstlisting}
+
+改了源码就必须先 \code{npm run build}；只改安装器（快捷方式、安装目录、图标、文案）可以跳过 Electron build，直接重打 Rust 壳。
+
+\subsection{文件命名}
+
+\begin{lstlisting}
+win:
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+portable:
+  artifactName: ${productName}-${version}-portable-${arch}.${ext}
+\end{lstlisting}
+
+安装器输出名由 \code{scripts/build-installer.ps1} 决定，默认 \code{Lyra-<版本>-Setup.exe}。\code{\$\{version\}} 取自 \code{package.json}，Rust 包版本写在 \code{installer/Cargo.toml}；两处必须一致。改完同步 README 的下载文件名与 \code{docs/CHANGELOG.md}。
+
+\subsection{打包时发生了什么}
+
+\begin{enumerate}
+  \item \code{electron-vite build} 把主进程与 preload 打成单文件，渲染层打成静态资源，统一放进 \code{out/}；
+  \item electron-builder 按 \code{files} 只收 \code{out/**} 与 \code{package.json}，产出 \code{release\textbackslash win-unpacked\textbackslash}；
+  \item \code{asarUnpack} 把 \code{better-sqlite3} 的 \code{.node}、\code{@ffmpeg-installer} / \code{@ffprobe-installer} 的 exe 解包到 \code{app.asar.unpacked}；
+  \item \code{extraResources} 把图标、托盘图、\code{LICENSE.md} 和 C++ 嗅探器放到 \code{resources/}；
+  \item \code{lyra-pack} 把 \code{win-unpacked\textbackslash} 压成 zip，追加到 \code{lyra-setup.exe} 末尾，再写 24 字节 footer；
+  \item \code{build-installer.ps1} 把便携版 exe、README、LICENSE 压成 \code{Lyra-<版本>-\allowbreak portable-x64.zip}；
+  \item 没有配置证书时，日志里出现 \code{no signing info identified, signing is skipped} 是预期行为。
+\end{enumerate}
+
+\subsection{Rust 安装器}
+
+安装器不依赖 NSIS，源码在 \code{installer/}：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+文件 & 作用 \\
+\midrule
+\code{src/main.rs} & 安装窗口、状态机、静默入口 \\
+\code{src/install.rs} & 备份回滚、注册表、快捷方式、空间与路径检查 \\
+\code{src/archive.rs} & 读取 footer、复制负载、解压 zip \\
+\code{src/ui.rs} & 主题、字体、owner-draw 按钮、进度条、步骤点 \\
+\code{src/win32.rs} & 手写 Win32 FFI，不引入 \code{windows} crate \\
+\code{src/bin/uninstall.rs} & 独立卸载器 \\
+\code{src/bin/pack.rs} & 把应用目录压进安装器 \\
+\bottomrule
+\end{tabularx}
+
+负载 footer 固定在 exe 最后 24 字节：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+偏移 & 内容 \\
+\midrule
+0 & zip 在 exe 中的偏移（小端 u64） \\
+8 & zip 长度（小端 u64） \\
+16 & magic \code{LYRA\_IN1} \\
+\bottomrule
+\end{tabularx}
+
+安装行为：
+
+\begin{itemize}
+  \item 默认目录 \code{\%LOCALAPPDATA\%\textbackslash Programs\textbackslash Lyra}；数据仍在 \code{\%APPDATA\%\textbackslash lyra}；
+  \item \code{asInvoker}，按当前用户安装，不请求管理员；
+  \item 桌面/开始菜单快捷方式默认勾选；卸载登记写到 \code{HKCU\textbackslash\allowbreak Software\textbackslash\allowbreak Microsoft\textbackslash\allowbreak Windows\textbackslash\allowbreak CurrentVersion\textbackslash\allowbreak Uninstall\textbackslash\allowbreak Lyra}；
+  \item 升级先检查旧 \code{Lyra.exe} 是否被占用，把旧目录改名为 \code{Lyra.lyra-old-<pid>}，解压成功后删备份，失败则回滚；
+  \item 解压可取消，已写入的新目录会删除，旧版本恢复；安装前要求至少 700 MB 可用空间；
+  \item 卸载器默认保留曲库，勾选后才删除 \code{\%APPDATA\%\textbackslash lyra}；\newline
+  删除自身时复制到 \code{\%TEMP\%\textbackslash lyra-uninstall-worker.exe}，由临时工作进程在安装器退出后清目录。
+\end{itemize}
+
+静默模式适合自动化验收：
+
+\begin{lstlisting}
+release\Lyra-1.0.0-Setup.exe /S /D=C:\Tools\Lyra
+C:\Tools\Lyra\uninstall.exe /S
+\end{lstlisting}
+
+结果写入 \code{\%TEMP\%\textbackslash LyraSetup.log}；安装失败时退出码为 1。安装编排、回滚与静默参数在 \code{installer/src/install.rs} 与 \code{main.rs} 中。
+
+\section{C++ 原生模块}
+
+\subsection{它为什么存在}
+
+原生模块只做两件 Electron 不擅长、但真实路径上用得上的事。
+
+第一件是扫描热路径：每次扫描新文件，Lyra 都要判断“这是普通音频，还是改了扩展名的加密容器”。这段逻辑在 C++ 里做一次，成本很低，但每首新歌都会走：
+
+\begin{lstlisting}[language=C++]
+Verdict SniffBytes(const char* data, std::size_t size) {
+  if (StartsWith(data, size, "CTENFDAM", 8)) return {1, "ncm"};
+  if (StartsWith(data, size, "QTag", 4)) return {1, "qtag"};
+  if (StartsWith(data, size, "ID3", 3)) return {2, "media"};
+  // ... FLAC / OggS / RIFF / ftyp / EBML / MPEG sync
+  return {0, "unknown"};
+}
+\end{lstlisting}
+
+第二件是 Windows 音频硬件信息：通过 Core Audio 的 \code{IMMDeviceEnumerator} 读取默认输出设备，再用 \code{IAudioClient::GetMixFormat} 取共享模式的采样率、位深和声道数。它只读、不打开音频流，不影响正在播放的音乐；设置页「关于」里显示这一行。
+
+两者都不是“为了 C++ 而 C++”：嗅探只读前 512 字节，音频查询只读系统设备属性，都不碰曲库、不碰 UI。
+
+\subsection{文件与调用链}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+文件 & 作用 \\
+\midrule
+\code{native/src/sniff.cc} & C++17 + Node-API 实现，导出 \code{sniff(path)} \\
+\code{native/src/audio\_info.cc} & Core Audio 查询，导出 \code{audioInfo()} \\
+\code{native/src/audio\_info.h} & 子模块初始化声明，与 sniff 编译进同一个 .node \\
+\code{native/binding.gyp} & node-gyp 配置，\code{/std:c++17}、\code{/EHsc}、\code{/utf-8}，链接 \code{ole32/mmdevapi/propsys} \\
+\code{src/main/services/native-sniff.ts} & 加载层；找不到或抛错就返回 \code{null} \\
+\code{src/main/services/scanner.ts} & \code{classifyFile()} 优先走原生，失败回退 TypeScript \\
+\code{src/main/ipc.ts} & \code{app.info()} 附带 \code{audio} 快照 \\
+\code{electron-builder.yml} & \code{extraResources} 把 \code{lyra\_sniff.node} 放进 \code{resources/native/} \\
+\bottomrule
+\end{tabularx}
+
+嗅探返回值只有四种：\code{-1} 不可读、\code{0} 未知、\code{1} 加密容器、\code{2} 已知媒体容器。音频信息返回 \code{available / name / id / channels / sampleRate / bitsPerSample / error} 七个字段；任何一步 COM 查询失败都返回 \code{available=false}，不抛异常。
+
+\subsection{加载与回退}
+
+主进程从两个位置找模块：打包后优先 \code{process.resourcesPath/native/lyra\_sniff.node}；开发时回退到 \code{native/build/Release/lyra\_sniff.node}。两个都不行，\code{sniffFileNative()} 返回 \code{null}，扫描继续用 \code{encrypted.ts} 的纯 TypeScript 实现。
+
+TestMode 的「原生模块」卡片会显示 \code{已加载 · lyra\_sniff.node} 或 \code{未加载 · 已回退 TypeScript}，不用猜。
+
+\subsection{编译与验证}
+
+\begin{lstlisting}
+npm run build:native
+\end{lstlisting}
+
+等价于：
+
+\begin{lstlisting}
+node-gyp rebuild --directory native
+\end{lstlisting}
+
+本机验证（不启动界面）：
+
+\begin{lstlisting}
+node -e "const m=require('./native/build/Release/lyra_sniff.node'); console.log(m.sniff('test.ncm'))"
+node -e "const m=require('./native/build/Release/lyra_sniff.node'); console.log(m.audioInfo())"
+\end{lstlisting}
+
+打包后确认资源存在：
+
+\begin{lstlisting}
+Get-Item release\win-unpacked\resources\native\lyra_sniff.node
+\end{lstlisting}
+
+\begin{lyrawarn}[不要把 .node 塞进 asar]
+原生模块需要真实文件路径。\code{asarUnpack} 只列了 ffmpeg / ffprobe / better-sqlite3，C++ 嗅探器走的是 \code{extraResources}；两种方式都不进 asar。
+\end{lyrawarn}
+
+\subsection{边界}
+
+\begin{itemize}
+  \item 只认容器头，不做完整解码；损坏文件仍可能进入媒体分支，后续由播放器报错。
+  \item NCM / QMC 只识别、不解密；Lyra 不实现、也不引导绕过加密。
+  \item 模块加载失败不是致命错误；TypeScript 回退保证扫描仍可用。
+  \item Node-API 与 Electron ABI 解耦，但换架构（x64 → ARM64）仍要重编。
+\end{itemize}
+
+\section{便携版是怎么“便携”的}
+
+portable 目标启动时会注入环境变量 \code{PORTABLE\_EXECUTABLE\_DIR}。主进程在 \code{src/main/index.ts} 里第一时间把 \code{userData} 指到 exe 旁边的 \code{LyraData}：
+
+\begin{lstlisting}
+const portableDir = process.env['PORTABLE_EXECUTABLE_DIR']
+if (portableDir) app.setPath('userData', join(portableDir, 'LyraData'))
+\end{lstlisting}
+
+于是下面这些全部落在 \code{LyraData\textbackslash}：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+路径 & 内容 \\
+\midrule
+\code{LyraData\textbackslash lyra.db} & 曲库、设置、歌单、插件授权 \\
+\code{LyraData\textbackslash covers\textbackslash} & 封面缓存 \\
+\code{LyraData\textbackslash extensions\textbackslash} & 已安装扩展 \\
+\code{LyraData\textbackslash Cache\textbackslash} 等 & Chromium 缓存与 GPUCache \\
+\bottomrule
+\end{tabularx}
+
+目录不可写（只读 U 盘、受管目录、权限不足）时，会退回默认的 \code{\%APPDATA\%\textbackslash lyra\textbackslash}，并往 stderr 打一行 \code{[portable] 数据目录不可写…}，程序照常启动。
+
+TestMode 的「程序目录」也认这个变量，所以便携版的 \code{Authority} 要放在便携 exe 旁边，不是临时解包目录。
+
+\code{win-unpacked\textbackslash Lyra.exe} 直接双击不算便携模式（没有那个环境变量），数据仍走 \code{\%APPDATA\%}。想验证便携数据目录，可以手动给变量：
+
+\begin{lstlisting}
+$env:PORTABLE_EXECUTABLE_DIR = 'D:\LyraPortable'
+& '.\release\win-unpacked\Lyra.exe'
+\end{lstlisting}
+
+跑完检查 \code{D:\textbackslash LyraPortable\textbackslash LyraData\textbackslash lyra.db} 是否出现，然后清掉环境变量。
+
+\section{图标与品牌资源}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+文件 & 用途 \\
+\midrule
+\code{build/icon-src/lyra-mark.png} & 1024 母版（深色圆角底 + 琥珀金里拉琴 + 四角星） \\
+\code{build/icon.ico} & 安装器、exe、任务栏图标（7 档尺寸） \\
+\code{build/icon.png} & 运行时窗口图标，经 \code{extraResources} 进 \code{resources/} \\
+\code{build/tray-16.png} / \code{build/tray-32.png} & 托盘两档缩放；\code{nativeImage} 不认 ICO \\
+\bottomrule
+\end{tabularx}
+
+换图流程：替换 \code{build/icon-src/lyra-mark.png}，然后：
+
+\begin{lstlisting}
+pwsh -File scripts/make-icon.ps1
+\end{lstlisting}
+
+脚本会重新裁圆角、按尺寸重绘小图并生成 ICO。不要只换 \code{icon.ico} 不换 PNG：窗口图标、托盘、安装器读的是不同文件，漏一个就会出现“装完是旧图标”。
+
+\section{原生模块与 ABI}
+
+\code{better-sqlite3} 是针对 Electron 的 Node ABI 编译的，不是系统 Node 的 ABI。两套混用会报：
+
+\begin{lstlisting}
+Error: The module '...\better_sqlite3.node' was compiled against a different Node.js version
+using NODE_MODULE_VERSION 127. This version of Node.js requires NODE_MODULE_VERSION 115.
+\end{lstlisting}
+
+处理顺序：
+
+\begin{lstlisting}
+npx electron-builder install-app-deps
+npx @electron/rebuild -f -w better-sqlite3 -v 33.4.11
+Remove-Item -Recurse -Force node_modules\better-sqlite3
+npm ci
+npx electron-builder install-app-deps
+\end{lstlisting}
+
+注意：
+
+\begin{itemize}
+  \item \code{npm test} 不要 import 主进程的 \code{db.ts}，否则会把 Electron ABI 的 \code{.node} 加载进系统 Node。
+  \item \code{electron-builder.yml} 的 \code{npmRebuild: false} 表示打包时不再二次编译；前提是打包前 \code{install-app-deps} 已成功。
+  \item 换 Electron 大版本后，必须重跑 \code{install-app-deps} 并重打两个包。
+  \item \code{ffmpeg} / \code{ffprobe} 是安装包自带的静态二进制，不是编译出来的；杀软隔离 \code{app.asar.\allowbreak unpacked} 会让转码失效，但不影响播放。
+\end{itemize}
+
+\section{离线构建}
+\label{sec:offline}
+
+第一次装好之后，整套流程可以完全离线：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+缓存 & 作用 \\
+\midrule
+\code{\%LOCALAPPDATA\%\textbackslash npm-cache} & \code{npm ci --offline} 用 \\
+\code{\%LOCALAPPDATA\%\textbackslash electron\textbackslash Cache} & 避免每次重下约 100 MB 的 Electron \\
+\code{\%LOCALAPPDATA\%\textbackslash electron-builder\textbackslash Cache} & portable 打包工具、winCodeSign 等 \\
+\code{\%LOCALAPPDATA\%\textbackslash node-gyp\textbackslash Cache} & C++ 编译头文件 \\
+\code{\%USERPROFILE\%\textbackslash .cargo\textbackslash registry} & Rust 依赖源码与索引缓存 \\
+\bottomrule
+\end{tabularx}
+
+离线机器上的做法：把 \code{node\_modules}、上述缓存目录一起拷过去；确认 \code{install-app-deps} 与 \code{build:native} 不需要联网后再打包。最稳的办法是\textbf{在一台能联网的同版本机器上打出两个 exe，直接把 exe 带过去}。
+
+\section{代码签名（可选）}
+
+默认不签名。要签的话，electron-builder 认这两个环境变量：
+
+\begin{lstlisting}
+$env:CSC_LINK = 'D:\certs\lyra.pfx'
+$env:CSC_KEY_PASSWORD = '********'
+npm run pack:win
+\end{lstlisting}
+
+证书放进仓库是大忌；用的时候临时设环境变量，打完就清掉。没有证书时日志里的 \code{signing is skipped} 不是错误。
+
+\section{产物自检}
+
+\begin{lstlisting}
+Get-Item release\Lyra-1.0.0-Setup.exe, release\Lyra-1.0.0-portable-x64.zip |
+  Select-Object Name, Length
+Get-FileHash release\Lyra-1.0.0-Setup.exe, release\Lyra-1.0.0-portable-x64.zip -Algorithm SHA256
+\end{lstlisting}
+
+便携版发行包不是裸 exe，而是把便携版 exe、README 和 LICENSE 打成一个 zip：
+
+\begin{lstlisting}
+$stage = 'release\portable-staging'
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+Copy-Item release\Lyra-1.0.0-portable-x64.exe $stage
+Copy-Item README.md, LICENSE.md $stage
+Compress-Archive -Path "$stage\*" -DestinationPath release\Lyra-1.0.0-portable-x64.zip -Force
+Remove-Item -Recurse -Force $stage
+\end{lstlisting}
+
+每次发版都要把 \code{Get-FileHash} 的输出记到 README 或 Release 说明里。安装器因为有 420 MB 负载，体积约 164 MB；便携 zip 约 122 MB，两者都不是“小几百 KB”的壳。不要用旧版本的 hash 冒充新版本，\code{lyra-pack} 每次追加负载都会改变 exe 末尾。
+
+确认 asar 里的版本和关键代码确实是刚打的那份：
+
+\begin{lstlisting}
+node -e "const a=require('@electron/asar');const p='release/win-unpacked/resources/app.asar';console.log(JSON.parse(a.extractFile(p,'package.json').toString()).version);const m=a.extractFile(p,'out\\main\\index.js').toString();console.log('portable:',m.includes('PORTABLE_EXECUTABLE_DIR'));"
+\end{lstlisting}
+
+安装版冒烟：
+
+\begin{enumerate}
+  \item 双击 \code{Lyra-1.0.0-Setup.exe}，选一个带空格和中文的目录，确认能装完；
+  \item 启动后看任务栏与开始菜单图标是否为新图标；
+  \item 关闭窗口应收进托盘（默认 \code{closeToTray} 开），托盘右键能退出；
+  \item 设置页能看到版本号与安装路径；TestMode 能显示 C++ 嗅探器已加载；
+  \item 从系统设置卸载，确认快捷方式、卸载登记、程序目录都被清掉，\code{\%APPDATA\%\textbackslash lyra} 仍在。
+\end{enumerate}
+
+安装器也可以先跑静默冒烟，不弹窗：
+
+\begin{lstlisting}
+release\Lyra-1.0.0-Setup.exe /S /D=$env:TEMP\LyraSmoke
+Get-Content $env:TEMP\LyraSetup.log -Tail 5
+$env:TEMP\LyraSmoke\uninstall.exe /S
+\end{lstlisting}
+
+便携版冒烟：
+
+\begin{enumerate}
+  \item 把 portable exe 放到一个空文件夹，双击；
+  \item 确认同目录出现 \code{LyraData\textbackslash lyra.db}；
+  \item 关闭程序，整个文件夹拷到另一台机器，曲库与设置应一起过去。
+\end{enumerate}
+
+\section{常见问题}
+
+\begin{tabularx}{0.95\linewidth}{@{}>{\raggedright\arraybackslash}p{0.35\linewidth}>{\raggedright\arraybackslash}X@{}}
+\toprule
+现象 & 原因与处理 \\
+\midrule
+\code{NODE\_MODULE\_VERSION} 不匹配 & 原生模块按系统 Node 编译。按第 10 节重跑 \code{install-app-deps} \\
+启动白屏、主进程无报错 & 渲染层资源没打进去或 \code{out/} 是旧的。先 \code{npm run build} 再重打 \\
+转码报 \code{spawn ffmpeg ENOENT} & 杀软隔离或 \code{asarUnpack} 没生效。检查 \code{resources\textbackslash app.asar.unpacked} 里的 ffmpeg 是否还在 \\
+打包日志出现 \code{skipped dependencies rebuild} & 配置了 \code{npmRebuild: false}。正常，前提是打包前已成功 rebuild \\
+安装器被杀软拦下 & 未签名 + Rust 自解压。属于已知限制；可加白名单或做代码签名 \\
+安装器提示“缺少内置负载” & 用了未追加负载的 \code{lyra-setup.exe}。用 \code{lyra-pack} 生成的 \code{Lyra-<版本>-Setup.exe} \\
+\code{EPERM} / \code{EBUSY} 出现在 \code{release\textbackslash} & 上次的 Lyra 还在运行，或资源管理器占用。关进程后重打 \\
+中文路径下 builder 报找不到文件 & 极老 builder 对非 ASCII 路径处理有问题；本仓库固定在 25.x 并已验证 \\
+便携版没生成 \code{LyraData} & 目录不可写，已回退默认目录。换可写目录；stderr 会有 \code{[portable]} 提示 \\
+\code{npm ci} 卡在 Electron 下载 & 镜像不通。换 \code{.npmrc} 源，或手动 \code{node node\_modules/electron/install.js} \\
+\bottomrule
+\end{tabularx}
+
+\section{发布清单}
+
+\begin{itemize}
+  \item[$\square$] \code{package.json} 与 \code{installer/Cargo.toml} 版本号已改，\code{package-lock.json} 同步
+  \item[$\square$] \code{docs/CHANGELOG.md} 补了本版条目
+  \item[$\square$] README 的下载文件名、已知限制同步
+  \item[$\square$] \code{npm run typecheck} / \code{lint} / \code{test} / \code{build} 全绿
+  \item[$\square$] \code{cargo clippy --release --all-targets} 无 warning
+  \item[$\square$] \code{npm run pack:win} 出 Rust 安装版 + 便携版 exe
+  \item[$\square$] 便携版 exe 连同 README / LICENSE 打成 zip
+  \item[$\square$] 安装包与便携 zip 的 SHA-256 已记录
+  \item[$\square$] 安装版与便携版各跑一遍冒烟；安装器至少跑一次 \code{/S} 安装 + \code{/S} 卸载
+  \item[$\square$] \code{release\textbackslash} 里没有混入 TestMode 的 \code{Authority}、调试日志或本地配置
+\end{itemize}
+
+\section{附：重新生成这三份 PDF}
+
+三份主文档是 LaTeX 排版的，源文件在 \code{latex/}，公共版式是 \code{lyra-doc.sty}。需要 MiKTeX 或 TeX Live，并用 \code{xelatex}（不是 \code{pdflatex}），因为中文、封面图和字体都依赖 XeTeX。
+
+\begin{lstlisting}
+cd latex
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "使用指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "编译指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "部署文档.tex"
+\end{lstlisting}
+
+每份跑两遍，第二遍才会把目录、页码和 \code{LastPage} 交叉引用补齐。
+
+注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../docs/pdf'}。编译目录必须是 \code{latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../docs/screenshots} 和 \code{../build}。
+
+如果只想检查版式，不要加 \code{-quiet}：它会把真正的 LaTeX 错误一起吞掉，只剩 MiKTeX 的更新提示。排错时直接看 \code{docs/pdf/*.log} 里的第一个 \code{!} 或 \code{Missing \$ inserted}。
+
+\end{document}
+

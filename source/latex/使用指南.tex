@@ -1,0 +1,237 @@
+\documentclass[11pt,a4paper,fontset=windows]{ctexart}
+\usepackage{lyra-doc}
+\renewcommand{\LyraDocKind}{使用指南}
+\renewcommand{\LyraVersion}{1.0.0}
+
+\begin{document}
+
+\lyracover{使用指南}{从第一次打开，到把它用顺手}{给已经把音乐放在硬盘里的人}
+
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\section{第一次打开}
+
+\subsection{三步建库}
+
+\begin{enumerate}
+  \item 启动 Lyra，点工具栏右侧的「添加文件夹」，或按 \code{Ctrl+O}。
+  \item 选一个放音乐的目录。Lyra 会递归扫描，自动跳过 \code{\$RECYCLE.BIN}、\code{System Volume Information}、\code{node\_modules} 等目录。
+  \item 首次入库的进度显示在底部状态栏。扫描期间可以切页面、播放已有曲目，不会中断。
+\end{enumerate}
+
+\begin{lyratip}[只读]
+Lyra 对源文件只读：不移动、不改名、不写入标签。所有曲库信息都写在它自己的 \code{lyra.db} 里。
+\end{lyratip}
+
+如果目录里混着无法直放的容器（例如 \code{mkv}、\code{avi}），它们会进入「不支持的文件」清单，而不是悄悄消失。处理方式见 \ref{sec:unsupported} 节。
+
+\section{界面地图}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.94\linewidth]{01-library.png}
+  \caption{音乐库：左侧导航、中间虚拟表格、右侧歌词/信息/队列、底部播放条。}
+\end{figure}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+区域 & 作用 \\
+\midrule
+标题栏（44px） & 品牌、文件/播放/视图/工具/帮助菜单、窗口按钮 \\
+侧栏（默认 232px） & 音乐库、收藏、专辑、艺术家、歌单、文件夹、视频、搜索；底部是格式转码与设置 \\
+工具栏（48px） & 当前页标题、数量、搜索框、扫描按钮，以及选中项的操作 \\
+右栏（默认 340px） & 歌词、信息、队列、声音；可折叠 \\
+播放条（80px） & 曲目信息、传输键、进度、收藏、频谱、EQ、音量 \\
+状态栏（24px） & 曲目统计、当前曲目编码信息、版本号 \\
+\bottomrule
+\end{tabularx}
+
+窗口宽度小于 1400px 时，右栏默认收起，把空间让给表格。点播放条上的队列按钮，或走「视图 → 显示右侧面板」，可以随时展开。
+
+一次性操作的结果（收藏、加入歌单、下一首播放、导入完成）会在播放条上方浮出一个小药丸提示，3 秒后消失，点一下可以立即关掉。扫描和转码这类持续任务仍然显示在状态栏。
+
+\section{播放}
+
+\subsection{双击、悬停与右键}
+
+\begin{itemize}
+  \item \term{双击曲目}：插到当前曲目后面，并立刻播放。队列为空时，以当前列表起播；这首已经在队列里，就直接跳过去，不重复入队。
+  \item \term{悬停}：鼠标划过任意一行，最左边浮出播放键；正在播放的那首显示暂停键。
+  \item \term{右键}：播放、下一首播放、加入队列、收藏、加入歌单、在文件夹中显示、转码此曲、从曲库移除。
+  \item \term{拖拽}：把列表里的歌拖到侧栏歌单上，就是加入那个歌单。多选后拖动，整组一起加入。
+\end{itemize}
+
+\subsection{选择与批量操作}
+
+单击选中，\code{Ctrl} 多选，\code{Shift} 连选。选中后工具栏出现「播放所选 / 加入队列 / 转码所选」。列表支持键盘：\code{Up}、\code{Down} 换行，\code{Home}、\code{End} 跳到首尾，\code{Enter} 播放当前行。
+
+\subsection{播放模式与进度}
+
+播放条最左按钮循环切换：顺序播放、随机播放、列表循环、单曲循环。拖动进度条可以跳转；\code{Left}、\code{Right} 快退/快进 5 秒。
+
+\section{找到音乐}
+
+\subsection{音乐库、专辑、艺术家、文件夹}
+
+\begin{itemize}
+  \item \term{音乐库}：全部曲目。搜索框支持标题、艺术家、专辑；表头可以按列排序，列宽可以拖。
+  \item \term{专辑}：按专辑分组，点封面进详情；「播放全部」是整张替换队列。
+  \item \term{艺术家}：按艺术家分组，点进去看这个人的全部曲目与专辑。
+  \item \term{文件夹}：按磁盘目录浏览，适合“我知道它放在哪个文件夹”。
+\end{itemize}
+
+\subsection{收藏与最近播放}
+
+收藏有三个入口：右键菜单、播放条右侧的心、右栏「信息」里的收藏按钮。收藏页是一张完整表格，可以排序、双击入队、多选转码；取消收藏后那一行会立刻消失。收藏只写数据库的一列，不复制文件，重新扫描也不会丢。
+
+「最近播放」按最后一次播放时间倒序，最多显示 300 首。记录只写在本地 \code{lyra.db} 的 \code{last\_played\_at} 上，不会上传。
+
+\section{歌单与队列}
+
+\subsection{歌单}
+
+侧栏「歌单」右侧的 \code{+} 新建。右键歌单可以播放、重命名、删除。歌单页支持导入 \code{.m3u}：按路径匹配已入库曲目，匹配不上的会跳过并提示。歌单是纯索引，不复制、不移动文件。
+
+\subsection{队列}
+
+右栏「队列」显示当前播放队列，点任意一首直接跳播。右键队列项可以播放、下一首播放、从队列移除；面板顶部有「清空」。播放条左侧的封面或曲名可以点，直接跳到那张专辑。
+
+\section{歌词与桌面歌词}
+
+\subsection{右栏歌词}
+
+优先读同名 \code{.lrc}（与音频同目录、同文件名），其次读标签内嵌歌词。\code{.lrc} 按 UTF-8 读取，带 BOM 也能识别；有时间轴的歌词逐行高亮并自动滚动，没有时间轴就整段展示。
+
+扩展可以通过 \code{lyrics:provide} 权限提供歌词，作为本地歌词缺失时的兜底。
+
+\subsection{桌面歌词}
+
+播放条右侧的字幕图标，或 \code{Ctrl+Alt+D}，会打开一个独立的歌词窗：透明、置顶，只画当前行和下一行。
+
+\begin{itemize}
+  \item 它不跟着主界面走：主界面收进托盘、最小化、被别的窗口盖住，歌词照常在。
+  \item 按住任意位置拖动。位置、大小、字号都记着，下次启动回到原处；副屏也认得。
+  \item 双击暂停/继续；右键出菜单：播放、上一首、下一首、锁定、字号、显示播放器、关闭。
+  \item 锁定后窗口对鼠标完全透明，点桌面不会点到它。解锁用同一个 \code{Ctrl+Alt+L}，或托盘菜单。
+  \item 字号 18--72px；右键菜单、设置 → 外观、托盘右键都能调。
+\end{itemize}
+
+\begin{lyratip}[没有歌词时]
+会显示当前曲名，并提示把同名 \code{.lrc} 放在音频旁边。文件名必须与音频一致，扩展名是 \code{.lrc}。
+\end{lyratip}
+
+\section{视频}
+
+进入「视频」，双击列表里的视频开始播放。「剧场模式」让画面铺满内容区，\code{Esc} 退出。同目录同名的 \code{.srt}、\code{.vtt} 会自动作为字幕轨道加载。
+
+只支持 \code{mp4}、\code{m4v}、\code{webm}、\code{ogv}。其余容器会被登记进「不支持的文件」，不会出现在视频列表里。
+
+\section{格式转码}
+
+入口有两处：侧栏「格式转码」，或在音乐库选中若干曲目后点「转码所选」。
+
+可以选目标格式（MP3、M4A、FLAC、WAV、Opus、OGG，视频重封装 MP4），调码率、采样率、声道、输出目录、命名模板和冲突策略。队列并发 2 条，逐条进度，可单条取消，也可整队清空。
+
+\code{ncm}、\code{qmc*}、\code{mflac}、\code{mgg}、\code{kgm}、\code{kwm}、\code{tm*} 在扫描、播放、转码三处统一拒绝。Lyra 不解密加密格式，请使用未加密的原始文件。
+
+\section{快捷键与系统媒体键}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+快捷键 & 行为 \\
+\midrule
+\code{Space} & 播放 / 暂停 \\
+\code{Ctrl+A} & 全选当前列表 \\
+\code{Ctrl+Left} / \code{Ctrl+Right} & 上一首 / 下一首 \\
+\code{Left} / \code{Right} & 后退 / 前进 5 秒 \\
+\code{Ctrl+Up} / \code{Ctrl+Down} & 音量 + / $- $ \\
+\code{Ctrl+O} & 添加音乐文件夹 \\
+\code{Ctrl+F} & 搜索 \\
+\code{Ctrl+T} & 打开格式转码 \\
+\code{Ctrl+,} & 设置 \\
+\code{Ctrl+L} & 在列表里定位当前播放曲目 \\
+\code{Esc} & 关闭菜单 / 退出剧场模式 \\
+\bottomrule
+\end{tabularx}
+
+这些键都在界面里处理，会先看焦点：光标在输入框里时，\code{Space}、\code{Ctrl+Left} 不会被当成播放操作。
+
+系统媒体键走 Windows 的 SMTC：任务栏媒体浮窗、锁屏、蓝牙耳机线控、键盘上的上一首/下一首都能用。窗口收进托盘、被最小化甚至没有焦点时，这些按键仍然指向 Lyra。
+
+\section{托盘与后台}
+
+点窗口右上角的关闭按钮默认不退出，只是收进系统托盘。播放、队列、歌词高亮全部保持原样。
+
+鼠标划过托盘图标能看到「播放中的曲名 --- 艺术家」；左键点图标把主界面叫回来。托盘右键：显示/隐藏主界面、播放/暂停、上一首、下一首、退出 Lyra。只有这里的「退出」才是真的退出。
+
+不想这样：设置 → 外观 → 关闭「关闭窗口时收进托盘」，关闭按钮就恢复成退出。
+
+\section{设置}
+
+设置改动即时保存，没有「确定」按钮。
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+页面 & 内容 \\
+\midrule
+外观 & 主题（深色/浅色/跟随系统）、强调色、频谱动画、原生窗口边框、关闭到托盘、右栏开关 \\
+曲库 & 扫描目录管理、重新扫描全部、清空曲库索引、不支持的文件清单 \\
+声音 & 10 段 EQ（31Hz--16kHz，$\pm$12dB）、预设、输出音量与静音 \\
+转码 & 默认格式、码率、采样率、声道、模板、输出目录、冲突策略 \\
+扩展 & 导入、启用/停用、卸载、插件主题切换；扩展写 Lys，不写 JS \\
+关于 & 版本、Electron/Chromium/Node、ffmpeg 状态、数据目录 \\
+\bottomrule
+\end{tabularx}
+
+\section{数据放在哪}
+
+以「设置 → 关于」里显示的用户数据目录为准，默认在 \code{\%APPDATA\%\textbackslash lyra\textbackslash}：
+
+\begin{itemize}
+  \item \code{lyra.db}：曲库、设置、歌单、收藏、播放记录（SQLite WAL 模式）
+  \item \code{covers\textbackslash}：封面缓存
+  \item \code{extensions\textbackslash}：已安装扩展
+\end{itemize}
+
+换机器时拷走整个用户数据目录即可保留曲库与设置；音频文件路径变化后需要重新扫描。
+
+\section{没有开发者工具，怎么排查}
+
+窗口里没有 \code{F12} 那一套：菜单里的「开发者工具」、快捷键、远程调试端口全部关掉。
+
+要看看里面发生了什么，用 \term{TestMode}：启动时加 \code{/TestMode}（或 \code{-TestMode}），并在 \code{Lyra.exe} 旁边放一份通过校验的 \code{Authority} 文件。通过校验后，左下角会多出「测试模式」，里面是状态快照、内存、播放器、曲库、窗口、扩展，以及主进程与界面的合并日志，还能一键导出报告。
+
+它是给测试和排障用的，不是日常功能，所以默认不存在，也不随安装包发布。
+
+\section{不支持的文件}
+\label{sec:unsupported}
+
+「设置 → 曲库 → 不支持的文件」会列出扫描时被拒的文件与原因。常见情况：
+
+\begin{itemize}
+  \item \term{加密容器}：\code{ncm}、\code{qmc}、\code{mflac} 等，Lyra 明确拒绝，不做解密。
+  \item \term{不支持的视频容器}：\code{mkv}、\code{avi}、\code{ts}、\code{flv}、\code{wmv}、\code{mov}、\code{rmvb}。先用外部工具转成 MP4，再重新扫描。
+  \item \term{未知容器}：文件头像损坏，或根本不是音视频文件。
+  \item \term{不可读}：权限不足、文件被占用，或磁盘出问题。
+\end{itemize}
+
+\begin{lyrawarn}[别反复重扫]
+同一个文件如果每次扫描都失败，它不会自动变好。先看原因，再决定转码、修权限，还是从目录里移走。
+\end{lyrawarn}
+
+\section{一页速查}
+
+\begin{lyratip}[最常用的五件事]
+\begin{enumerate}
+  \item \code{Ctrl+O} 添加文件夹；
+  \item 双击歌曲立刻播放，悬停行首的播放键也可以；
+  \item \code{Ctrl+F} 搜索，\code{Ctrl+L} 定位当前曲；
+  \item \code{Ctrl+Alt+D} 开关桌面歌词，\code{Ctrl+Alt+L} 锁定/解锁；
+  \item 关闭按钮只是收进托盘，真正退出在托盘右键菜单。
+\end{enumerate}
+\end{lyratip}
+
+\end{document}

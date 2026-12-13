@@ -1,0 +1,256 @@
+\documentclass[11pt,a4paper,fontset=windows]{ctexart}
+\usepackage{lyra-doc}
+\renewcommand{\LyraDocKind}{部署文档}
+\renewcommand{\LyraVersion}{1.0.0}
+
+\begin{document}
+
+\lyracover{部署文档}{把 Lyra 放到别人的电脑上}{安装、便携、数据迁移与发布验收}
+
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\section{三种部署形态}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+形态 & 适合 \\
+\midrule
+安装版 \code{Lyra-1.0.0-Setup.exe} & 长期使用。Rust 原生安装器，开始菜单/桌面快捷方式，卸载走系统设置或安装目录的 \code{uninstall.exe}，数据在 \code{\%APPDATA\%\textbackslash lyra\textbackslash} \\
+便携版 \code{Lyra-1.0.0-portable-x64.zip} & U 盘、临时机器、带走即用。解压后数据在 exe 旁 \code{LyraData\textbackslash} \\
+绿色目录 \code{win-unpacked\textbackslash} & 开发和验收。双击 \code{Lyra.exe} 直接跑，但不属于正式分发形态 \\
+\bottomrule
+\end{tabularx}
+
+三种形态使用同一份程序，区别只在安装器外壳和数据目录策略。
+
+\section{运行环境}
+
+终端用户不需要 Node.js、Python、VS Build Tools，也不需要联网。Lyra 自带 Chromium、\code{better-sqlite3}、ffmpeg 与 ffprobe。
+
+发布者/开发者需要：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+项目 & 要求 \\
+\midrule
+系统 & Windows 10 1809+ / Windows 11 x64 \\
+Node.js & 20 或 22；本项目在 22.23.2 上验证 \\
+npm & 10+ \\
+编译工具 & VS 2022 C++ 生成工具 + Windows SDK（\code{rc.exe}） \\
+Rust & stable，MSVC 目标；安装器与卸载器 \\
+Python & 3.9--3.13（\code{node-gyp} 11.x） \\
+\bottomrule
+\end{tabularx}
+
+\section{从源码到发布}
+
+完整依赖、门禁和排错见 \code{docs/pdf/编译指南.pdf}，这里只列最短路径：
+
+\begin{lstlisting}
+npm ci
+npx electron-builder install-app-deps
+npm run pack:win
+\end{lstlisting}
+
+产物：
+
+\begin{itemize}
+  \item \code{release\textbackslash win-unpacked\textbackslash}：绿色目录，双击 \code{Lyra.exe} 直接跑（数据仍走默认用户目录）
+  \item \code{release\textbackslash Lyra-1.0.0-Setup.exe}：Rust 原生安装包，内含负载与 \code{uninstall.exe}
+  \item \code{release\textbackslash Lyra-1.0.0-portable-x64.exe}：便携版自解压单文件
+  \item \code{release\textbackslash Lyra-1.0.0-portable-x64.zip}：对外分发的便携包
+\end{itemize}
+
+\subsection{国内网络}
+
+\code{.npmrc} 已把 registry 与 Electron / electron-builder 的二进制镜像指到 npmmirror：
+
+\begin{lstlisting}
+registry=https://registry.npmmirror.com/
+electron_mirror=https://npmmirror.com/mirrors/electron/
+electron_builder_binaries_mirror=https://npmmirror.com/mirrors/electron-builder-binaries/
+\end{lstlisting}
+
+若 \code{npm install} 卡在 Electron 下载（\code{--ignore-scripts} 安装时常见），补一步：
+
+\begin{lstlisting}
+node node_modules/electron/install.js
+\end{lstlisting}
+
+\section{资源布局}
+
+安装版/便携版解包后，关键结构如下：
+
+\begin{lstlisting}
+resources/
+|-- app.asar
+|-- app.asar.unpacked/
+|   `-- node_modules/
+|       |-- @ffmpeg-installer/win32-x64/ffmpeg.exe
+|       |-- @ffprobe-installer/win32-x64/ffprobe.exe
+|       `-- better-sqlite3/build/Release/better_sqlite3.node
+|-- native/
+|   `-- lyra_sniff.node
+|-- icon.png
+|-- tray-16.png
+|-- tray-32.png
+`-- LICENSE.md
+\end{lstlisting}
+
+\begin{lyrawarn}[两类原生资源不要混淆]
+\code{app.asar.unpacked} 里放的是 npm 依赖中的可执行文件与 \code{.node}（ffmpeg、ffprobe、better-sqlite3），由 \code{asarUnpack} 控制；\code{resources/native/lyra\_sniff.node} 是项目自己的 C++ 模块，由 \code{extraResources} 控制。两者都不能塞进 asar。
+\end{lyrawarn}
+
+少了 \code{app.asar.unpacked}，转码会显示「ffmpeg 未就绪」，曲库会在启动时报原生模块加载失败；少了 \code{resources/native}，扫描会自动回退 TypeScript，设置页的音频设备信息显示「不可用」，功能仍可用，但 TestMode 会显示「未加载」。
+
+\section{安装包行为}
+
+\begin{itemize}
+  \item 安装到 \code{\%LOCALAPPDATA\%\textbackslash Programs\textbackslash Lyra}（当前用户级，不需要管理员）
+  \item 卸载默认保留用户数据（\code{deleteAppDataOnUninstall: false}），重装后曲库还在；彻底清理需手动删用户数据目录
+  \item 未做代码签名：首次运行会弹 SmartScreen「未知发布者」，点「更多信息 → 仍要运行」即可
+  \item 安装器不是一键安装：可以改目录，也有桌面与开始菜单快捷方式
+\end{itemize}
+
+\section{便携版行为}
+
+便携版启动时，electron-builder 注入 \code{PORTABLE\_EXECUTABLE\_DIR}。主进程把 \code{userData} 指到该目录下的 \code{LyraData}：
+
+\begin{lstlisting}
+const portableDir = process.env['PORTABLE_EXECUTABLE_DIR']
+if (portableDir) app.setPath('userData', join(portableDir, 'LyraData'))
+\end{lstlisting}
+
+因此以下内容都跟着 exe 走：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+路径 & 内容 \\
+\midrule
+\code{LyraData\textbackslash lyra.db} & 曲库、设置、歌单、插件授权 \\
+\code{LyraData\textbackslash covers\textbackslash} & 封面缓存 \\
+\code{LyraData\textbackslash extensions\textbackslash} & 已安装扩展 \\
+\code{LyraData\textbackslash Cache\textbackslash} 等 & Chromium 缓存与 GPUCache \\
+\bottomrule
+\end{tabularx}
+
+只读介质、受管目录或权限不足时，会退回默认 \code{\%APPDATA\%\textbackslash lyra\textbackslash}，并在 stderr 留一行说明；程序照常启动，但不再“跟着 exe 走”。
+
+\section{数据目录与迁移}
+
+默认用户数据目录以「设置 → 关于」显示为准，通常是 \code{\%APPDATA\%\textbackslash lyra\textbackslash}：
+
+\begin{lstlisting}
+lyra.db              music library, settings, playlists, favorites
+covers/<hash>.<ext>  embedded cover and video poster cache
+extensions/<id>/     installed Lys extensions
+\end{lstlisting}
+
+备份：关掉应用，整个目录拷走。恢复：拷回同版本应用后启动即可。音频文件本身不在数据目录里；换机器后如果音乐路径变了，需要重新添加文件夹并扫描。
+
+\begin{lyratip}[便携迁移]
+便携版把上述内容放进 \code{LyraData}。把整个便携文件夹拷到另一台机器，曲库、收藏、设置和插件会一起过去；前提是音乐文件也放在相同或可访问的路径，否则需要重新扫描。
+\end{lyratip}
+
+\section{离线验收清单}
+
+发布前，按下面顺序走一遍。它不依赖界面自动化，也不会修改源音乐。
+
+\begin{enumerate}
+  \item 断网启动安装后的 \code{Lyra.exe}，确认没有网络请求。运行期只有 \code{lyra-media://} 自定义协议，没有扩展子进程与外部请求。
+  \item 添加一个含 mp3 / flac / 封面的目录，确认封面、时长、码率都正确。
+  \item 抽一首转 MP3 与 FLAC，确认输出目录有新文件，源文件 mtime 未变。
+  \item 放一个 \code{.ncm}，确认进「不支持的文件」，状态栏计数增加；TestMode 显示 C++ 嗅探器已加载。
+  \item 打开「格式转码」，确认标题右侧是 \code{ffmpeg 就绪}。
+  \item 放一个 \code{.mkv}，确认只出现在「不支持的文件」里，不进视频列表。
+  \item 不带参数启动，确认左下角没有「测试模式」，按 \code{F12} 无反应，菜单里没有「开发者工具」。
+  \item 把 \code{tools/Authority.example} 改名成 \code{Authority} 放到 exe 旁边，用 \code{Lyra.exe /TestMode} 启动，确认出现「测试模式」页、日志有内容、\code{导出报告} 能写出 JSON；测完删掉。
+\end{enumerate}
+
+\section{升级与回滚}
+
+升级安装版时直接覆盖安装即可；用户数据在 \code{\%APPDATA\%}，不会被安装器清掉。便携版升级时替换 exe，保留 \code{LyraData}。
+
+回滚前先备份整个用户数据目录。数据库的 \code{user\_version} 会随版本迁移；如果新版本做过 schema 升级，旧版本不保证能直接读回。最稳的回滚方式是“旧版程序 + 旧版数据目录”一起恢复。
+
+\begin{lyrawarn}[不要在运行中覆盖]
+Windows 会锁住正在运行的 exe 和 \code{better\_sqlite3.node}。升级/回滚前先退出 Lyra（托盘右键 → 退出），确认任务管理器里没有残留进程。
+\end{lyrawarn}
+
+\section{安全与隐私边界}
+
+\begin{itemize}
+  \item 运行期不发起 HTTP 请求：不检查更新、不上报统计、不登录。
+  \item 曲库、播放记录、收藏、封面缓存只写本地 SQLite 与用户数据目录。
+  \item 加密格式只识别、不解密：NCM、QMC、mflac、mgg、kgm、kwm、tm* 在扫描、播放、转码三处统一拒绝。
+  \item 扩展语言是 Lys，不是 JS：没有 \code{eval}、\code{require}、Promise、原型链、文件与网络；权限逐条由 manifest 声明。
+  \item 没有开发者工具与远程调试端口；排障走 TestMode，需要启动参数与 \code{Authority} 校验。
+\end{itemize}
+
+\section{发布资产与校验}
+
+1.0.0 的两个对外资产：
+
+\begin{lstlisting}
+Lyra-1.0.0-Setup.exe
+Lyra-1.0.0-portable-x64.zip
+\end{lstlisting}
+
+具体的 SHA-256 与字节数在每次打包后由 \code{Get-FileHash} / \code{Get-Item} 生成，记录到 Release 说明；不要沿用旧版本的 hash。安装器因为有 420 MB 负载，体积约 164 MB；便携 zip 约 122 MB。
+
+1.0.0 本次实测：
+
+\begin{lstlisting}
+Lyra-1.0.0-Setup.exe
+  bytes    171,509,380
+  SHA-256  3478C6B3946575962B0A0FEACB9651B0B46FE0A958B6522E1FE335144544EA43
+
+Lyra-1.0.0-portable-x64.zip
+  bytes    122,474,161
+  SHA-256  97536C6CBDED6EE72371DC8E641DB5722CDABA1DD6EC6D98B2972D81E6F1F03D
+\end{lstlisting}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+文件 & 说明 \\
+\midrule
+\code{Lyra-1.0.0-Setup.exe} & Rust 原生安装版，含内置负载与卸载器 \\
+\code{Lyra-1.0.0-portable-x64.zip} & 便携包，内含 exe / README / LICENSE \\
+\bottomrule
+\end{tabularx}
+
+发布页地址为 \href{https://github.com/yunfan007/lyra/releases/tag/v1.0.0}{GitHub Releases}，正式上传后生效；当前本地构建产物已完成，尚未上传。两个包都未签名；如果 SmartScreen 提示，属于预期行为，不是文件损坏。
+
+\section{故障处理}
+
+\begin{tabularx}{0.95\linewidth}{@{}p{0.35\linewidth}X@{}}
+\toprule
+现象 & 处理 \\
+\midrule
+安装后启动报 \code{NODE\_MODULE\_VERSION} & 安装包里的 \code{better-sqlite3} 与 Electron ABI 不匹配。重跑 \code{install-app-deps} 并重打包，不要用系统 Node 的版本替换 \\
+转码提示 ffmpeg 未就绪 & 检查 \code{app.asar.unpacked} 里是否还有 ffmpeg；杀软可能隔离了 exe \\
+TestMode 显示 C++ 未加载 & 检查 \code{resources\textbackslash native\textbackslash lyra\_sniff.node}；缺失时扫描仍可用，只是回退 TypeScript \\
+便携版没有 \code{LyraData} & 目录不可写，已回退默认用户目录。换可写目录；stderr 会有 \code{[portable]} 提示 \\
+首次运行被 SmartScreen 拦截 & 未签名 + Rust 自解压。点「更多信息 → 仍要运行」；不要为此关闭系统防护 \\
+卸载后曲库还在 & 这是设计：卸载器默认保留 \code{\%APPDATA\%\textbackslash lyra\textbackslash}。彻底清理需在卸载时勾选“同时删除曲库、设置与缓存”，或手动删除 \\
+\bottomrule
+\end{tabularx}
+
+\section{发布前检查表}
+
+\begin{itemize}
+  \item[$\square$] 版本号、README 下载文件名、CHANGELOG 三处一致
+  \item[$\square$] \code{npm run typecheck} / \code{lint} / \code{test} / \code{build} 全绿
+  \item[$\square$] \code{npm run pack:win} 成功，Rust 安装版与便携版 exe 都存在
+  \item[$\square$] 安装器至少跑一次 \code{/S} 安装 + \code{/S} 卸载，目录与注册表清干净
+  \item[$\square$] 便携 zip 内含 exe、README、LICENSE
+  \item[$\square$] \code{resources/native/lyra\_sniff.node} 存在
+  \item[$\square$] 安装版与便携版各跑一遍离线验收清单
+  \item[$\square$] SHA-256 已记录，发布说明已更新
+  \item[$\square$] 发布目录没有 \code{Authority}、调试日志或本地配置
+\end{itemize}
+
+\end{document}

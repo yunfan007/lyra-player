@@ -1,0 +1,11 @@
+{
+  "id": "lyra.theme-ink",
+  "name": "水墨主题",
+  "version": "1.0.0",
+  "description": "把配色换成墨与宣纸，仅覆盖颜色 token，不改布局。",
+  "author": "Lyra",
+  "apiVersion": 2,
+  "main": "main.lys",
+  "permissions": ["theme"]
+}
+

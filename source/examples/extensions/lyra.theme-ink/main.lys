@@ -1,0 +1,27 @@
+# 示例扩展 1：注册一套配色主题。
+#
+# 只允许覆盖颜色类 token（--bg / --surface* / --border* / --text* / --primary* /
+# --on-primary / --success / --warning / --danger）。尺寸与字体变量会被渲染层
+# 白名单挡掉 —— 扩展能换皮，但换不掉布局。
+
+lyra.theme.define('ink', '水墨', {
+  '--bg': '#14140f',
+  '--bg-inset': '#0e0e0a',
+  '--surface': '#1b1b15',
+  '--surface-2': '#23231b',
+  '--surface-3': '#2c2c22',
+  '--border': '#33332a',
+  '--border-strong': '#464636',
+  '--text': '#efe9dc',
+  '--text-secondary': '#b3ab99',
+  '--text-disabled': '#79725f',
+  '--primary': '#c9a227',
+  '--primary-hover': '#dfb73c',
+  '--primary-active': '#a8841c',
+  '--on-primary': '#14140f',
+  '--success': '#6f9a68',
+  '--warning': '#c79a3a',
+  '--danger': '#c05a4a'
+});
+
+lyra.log('水墨主题已注册');
