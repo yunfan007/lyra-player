@@ -1,3 +1,29 @@
 # 发布产物用 Git LFS 存储，避免 100 MB 单文件限制。
 release/*.exe filter=lfs diff=lfs merge=lfs -text
 release/*.zip filter=lfs diff=lfs merge=lfs -text
+
+# GitHub 语言统计：按项目真实技术栈显式映射后缀。
+*.vue   linguist-language=Vue
+*.ts    linguist-language=TypeScript
+*.scss  linguist-language=SCSS
+*.css   linguist-language=CSS
+*.html  linguist-language=HTML
+*.js    linguist-language=JavaScript
+*.cjs   linguist-language=JavaScript
+*.cc    linguist-language=C++
+*.h     linguist-language=C++
+*.c     linguist-language=C
+*.rc    linguist-language=C++
+*.tex   linguist-language=TeX
+*.sty   linguist-language=TeX
+*.ps1   linguist-language=PowerShell
+*.rs    linguist-language=Rust
+
+# 这些是构建配置、资源脚本或 GitHub 不认识的自定义语言，不计入语言条。
+*.lys        linguist-detectable=false
+*.manifest   linguist-detectable=false
+*.gyp        linguist-detectable=false
+*.toml       linguist-detectable=false
+*.lock       linguist-detectable=false
+.prettierrc  linguist-detectable=false
+.npmrc       linguist-detectable=false
