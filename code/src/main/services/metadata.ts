@@ -79,7 +79,7 @@ async function extractVideoPoster(filePath: string): Promise<string | null> {
 /**
  * 音频标签主解析器：music-metadata 在进程内读文件头，省掉每首歌启动一个
  * ffprobe 子进程的开销；实测小文件下它比 ffprobe 快两个数量级。
- * 返回是否拿到真实标签，供上层决定要不要再用 ffprobe 兜底。
+ * 返回是否拿到可用的流信息（至少有时长）；拿不到才让 ffprobe 兜底。
  */
 async function enrichWithMusicMetadata(
   filePath: string,
@@ -119,14 +119,9 @@ async function enrichWithMusicMetadata(
     base.coverHash = saveCoverBuffer(picture.data, picture.format)
   }
 
-  return Boolean(
-    common.title ||
-      common.artist ||
-      common.album ||
-      common.albumartist ||
-      common.year ||
-      (common.genre?.length ?? 0) > 0
-  )
+  // 标签可以为空，但只要读出了时长，就说明文件头和流信息可用；
+  // 未打标签的 WAV 很常见，不能因为“没标签”就再起一个 ffprobe。
+  return base.durationMs > 0
 }
 
 /** 把 ffprobe 的音频结果套到待入库记录上；没有标签时保留文件名兜底。 */
@@ -154,7 +149,7 @@ async function applyAudioProbe(probe: AudioProbe, filePath: string, base: TrackI
  * 组装一条待入库曲目。
  *
  * 音频主路径用进程内的 music-metadata，避免每首歌 spawn 一个 ffprobe；
- * 只有它抛错或完全读不到标签时，才用 ffprobe 兜底。
+ * 只有它抛错或连时长都读不出来时，才用 ffprobe 兜底。
  * 视频用 ffprobe 读分辨率/编码，并用 ffmpeg 抽第 3 秒一帧当封面。
  * 本函数不写 tracks 表，只返回 TrackInput；入库由 scanner 批量完成。
  */
@@ -201,15 +196,15 @@ export async function buildTrackInput(filePath: string, kind: 'audio' | 'video')
 
   // 音频主路径仍是进程内解析：music-metadata 只读头，10 个小文件约 14ms；
   // ffprobe 每首都要 spawn 子进程，同样 10 个文件约 1.4s，不能当主路径。
-  // 只有主解析器抛错或完全读不到标签时，才让 ffprobe 兜底。
-  let hasTags = false
+  // 只有主解析器抛错或连时长都读不出来时，才让 ffprobe 兜底。
+  let hasStreamInfo = false
   try {
-    hasTags = await enrichWithMusicMetadata(filePath, base, guess)
+    hasStreamInfo = await enrichWithMusicMetadata(filePath, base, guess)
   } catch {
     // 主解析器失败，交给 ffprobe 再试一次
   }
 
-  if (!hasTags) {
+  if (!hasStreamInfo) {
     try {
       const probe = await probeAudioMeta(filePath)
       if (probe) await applyAudioProbe(probe, filePath, base, guess)
