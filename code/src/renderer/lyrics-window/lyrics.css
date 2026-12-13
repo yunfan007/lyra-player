@@ -144,7 +144,12 @@ body {
 }
 
 .stage.is-locked .hint {
-  display: none;
+  /*
+   * 锁定后整窗鼠标穿透，hover 永远不会触发；解锁提示必须常驻，
+   * 否则用户看不到「Esc / Ctrl+Alt+L」，只能退出程序。
+   */
+  display: block;
+  opacity: 0.72;
 }
 
 /* 系统开了「减少动画」就把这些过渡全撤掉 */

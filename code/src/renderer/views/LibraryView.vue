@@ -74,6 +74,16 @@ function playSelected(): void {
   void player.playList(tracks, 0)
 }
 
+/**
+ * 播放当前列表全部。
+ * 没有搜索时就是整个曲库（最多 20000 首，与列表加载上限一致）；
+ * 有搜索时只播放当前筛选结果，避免用户以为「播放全部」把搜索条件忽略了。
+ */
+function playAll(): void {
+  if (!library.tracks.length) return
+  void player.playList(library.tracks, 0)
+}
+
 function enqueueSelected(): void {
   const tracks = library.tracks.filter((t) => selected.value.includes(t.id))
   player.appendToQueue(tracks)
@@ -127,6 +137,14 @@ onBeforeUnmount(() => {
         <button class="btn-lyra btn-lyra--sm" @click="enqueueSelected">加入队列</button>
         <button class="btn-lyra btn-lyra--sm" @click="transcodeSelected">转码所选</button>
       </template>
+      <button
+        v-else-if="library.tracks.length"
+        class="btn-lyra btn-lyra--sm"
+        :title="library.filter.search ? '播放当前搜索结果全部' : '播放整个音乐库'"
+        @click="playAll"
+      >
+        <i class="bi bi-play-fill"></i> 播放全部
+      </button>
 
       <div class="search-box">
         <i class="bi bi-search"></i>

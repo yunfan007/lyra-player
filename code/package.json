@@ -1,6 +1,6 @@
 {
   "name": "lyra",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lyra · 离线本地音乐库",
   "main": "./out/main/index.js",
   "author": "yunfan007",

@@ -354,8 +354,16 @@ export const usePlayerStore = defineStore('player', {
       }
     },
     setVolume(value: number) {
-      engine?.setVolume(value)
-      useSettingsStore().updateLazy({ volume: value, muted: false })
+      const volume = Math.min(1, Math.max(0, value))
+      /*
+       * 手动拖音量等于「我要听声音」：必须先解除引擎静音。
+       * 以前只写 settings.muted=false，引擎内部仍是 muted=true，主增益还是 0，
+       * 用户会觉得音量条失效，必须再点一次音量图标才能出声。
+       * 这里不判断 settings.muted，直接同步一次引擎，顺便修复两者可能走散的状态。
+       */
+      engine?.setMuted(false)
+      engine?.setVolume(volume)
+      useSettingsStore().updateLazy({ volume, muted: false })
     },
     toggleMute() {
       const settings = useSettingsStore()

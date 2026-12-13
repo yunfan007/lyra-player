@@ -201,6 +201,12 @@ export function toggleLyricsWindow(): void {
 /** 真正销毁（退出前调用）：先摘掉 closed 监听，避免再触发一次状态广播。 */
 export function destroyLyricsWindow(): void {
   stopLyricsDrag()
+  // 退出时数据库会在 will-quit 里最后关闭；如果这个 350ms 的存盘定时器还挂着，
+  // 它可能在 closeDatabase 之后才触发 patchLyrics，又走回「数据库尚未初始化」。
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
   if (win && !win.isDestroyed()) {
     win.removeAllListeners('closed')
     win.destroy()

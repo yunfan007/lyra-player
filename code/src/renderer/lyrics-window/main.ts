@@ -31,7 +31,11 @@ function setConfig(config: LyricsWindowConfig): void {
   stage.classList.toggle('is-locked', locked)
   document.body.style.setProperty('--fs', `${config.fontSize}px`)
   document.body.style.setProperty('--accent', config.accent)
-  hintEl.textContent = '拖动移动 · 双击暂停 · 右键更多'
+  // 锁定后整窗鼠标穿透，右键菜单和拖动都不可用；必须把「怎么解锁」直接写在窗口上，
+  // 否则用户只能退出程序。Esc 是窗口仍有键盘焦点时的兜底，Ctrl+Alt+L 是全局兜底。
+  hintEl.textContent = locked
+    ? '已锁定 · Esc 解锁 · Ctrl+Alt+L 切换'
+    : '拖动移动 · 双击暂停 · 右键更多'
 }
 
 function paintMeta(): void {
@@ -139,6 +143,15 @@ stage.addEventListener('contextmenu', (event) => {
   event.preventDefault()
   if (locked) return
   api.contextMenu()
+})
+
+// 锁定后鼠标事件全部穿透，但窗口如果还持有键盘焦点，Esc 必须能把锁定解除。
+// 这里只处理 Esc，不重复处理 Ctrl+Alt+L：后者是主进程的全局快捷键，
+// 两边同时响应会把「解锁」又切回「锁定」。
+window.addEventListener('keydown', (event) => {
+  if (!locked || event.key !== 'Escape') return
+  event.preventDefault()
+  void api.setLocked(false)
 })
 
 api.ready()

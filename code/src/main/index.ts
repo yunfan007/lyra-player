@@ -372,15 +372,21 @@ if (!gotLock) {
      * 也能一键叫出歌词或把它锁成鼠标穿透，不必先把主界面翻出来。
      * 注册失败（被别的软件占了）就安静跳过，不能让启动流程崩在这里。
      */
-    const bindGlobal = (accelerator: string, handler: () => void): void => {
+    const bindGlobal = (accelerator: string, handler: () => void): boolean => {
       try {
-        globalShortcut.register(accelerator, handler)
+        return globalShortcut.register(accelerator, handler)
       } catch {
         /* 键位被占用时忽略 */
+        return false
       }
     }
     bindGlobal('Control+Alt+D', () => toggleLyricsWindow())
-    bindGlobal('Control+Alt+L', () => toggleLyricsLock())
+    const lockHotkeyReady = bindGlobal('Control+Alt+L', () => toggleLyricsLock())
+    if (!lockHotkeyReady) {
+      // Ctrl+Alt+L 被其他软件抢占时，至少再留一个组合键能解锁歌词窗；
+      // 否则歌词窗鼠标穿透后用户只能退出程序。
+      bindGlobal('Control+Alt+Shift+L', () => toggleLyricsLock())
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
@@ -411,15 +417,19 @@ if (!gotLock) {
   })
 
   app.on('before-quit', () => {
-    // 标记之后窗口才允许真的关闭，否则点「退出」也会被 close 处理器拦回托盘
+    // 标记之后窗口才允许真的关闭，否则点「退出」也会被 close 处理器拦回托盘。
+    // 这里只做生命周期标记，数据库必须等窗口的 close/closed 回调跑完再关：
+    // close 里还要把窗口位置写回 settings，提前 closeDatabase 会让退出路径抛
+    // 「数据库尚未初始化」，用户看到的就是主进程 JavaScript error 弹窗。
     markQuitting()
     testMode.restore()
-    closeDatabase()
   })
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll()
     destroyTray()
     destroyLyricsWindow()
+    // 所有窗口都已关闭、窗口状态也已落库，最后才释放 SQLite。
+    closeDatabase()
   })
 }

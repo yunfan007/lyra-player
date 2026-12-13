@@ -186,6 +186,15 @@ function openAlbum(): void {
       >
         <i class="bi bi-badge-cc"></i>
       </button>
+      <button
+        v-if="desktopLyrics.open"
+        class="icon-btn"
+        :class="{ 'is-active': desktopLyrics.locked }"
+        :title="desktopLyrics.locked ? '解锁桌面歌词（也可在歌词窗按 Esc / Ctrl+Alt+L）' : '锁定桌面歌词：鼠标穿透'"
+        @click="desktopLyrics.setLocked(!desktopLyrics.locked)"
+      >
+        <i class="bi" :class="desktopLyrics.locked ? 'bi-lock-fill' : 'bi-unlock'"></i>
+      </button>
       <button class="icon-btn" title="EQ 与频谱" @click="openEq">
         <i class="bi bi-sliders2"></i>
       </button>
