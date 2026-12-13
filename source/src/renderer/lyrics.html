@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://localhost:* http://localhost:*"
+    />
+    <title>Lyra 桌面歌词</title>
+  </head>
+  <body>
+    <div class="stage" id="stage">
+      <div class="meta" id="meta"></div>
+      <div class="line current" id="current">Lyra</div>
+      <div class="line next" id="next"></div>
+      <div class="progress" aria-hidden="true"><span id="bar"></span></div>
+      <div class="hint" id="hint">拖动移动 · 双击暂停 · 右键更多</div>
+    </div>
+    <script type="module" src="/lyrics-window/main.ts"></script>
+  </body>
+</html>
