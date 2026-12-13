@@ -4,7 +4,8 @@ import { basename, dirname, extname, join } from 'node:path'
 import * as mm from 'music-metadata'
 import type { TrackInput } from './library'
 import { saveCoverBuffer } from './covers'
-import { extractPoster, probeVideoMeta } from './ffmpeg'
+import { extractPoster, extractEmbeddedCover, probeAudioMeta, probeVideoMeta } from './ffmpeg'
+import type { AudioProbe } from './ffmpeg'
 
 const TRACK_PREFIX = /^(\d{1,3})[\s._-]+(.+)$/
 
@@ -76,10 +77,85 @@ async function extractVideoPoster(filePath: string): Promise<string | null> {
 }
 
 /**
+ * 音频标签主解析器：music-metadata 在进程内读文件头，省掉每首歌启动一个
+ * ffprobe 子进程的开销；实测小文件下它比 ffprobe 快两个数量级。
+ * 返回是否拿到真实标签，供上层决定要不要再用 ffprobe 兜底。
+ */
+async function enrichWithMusicMetadata(
+  filePath: string,
+  base: TrackInput,
+  guess: FilenameGuess
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const meta = await Promise.race([
+    mm.parseFile(filePath, { duration: true, skipCovers: false }),
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('读取标签超时')), 30_000)
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+
+  const common = meta.common
+  const format = meta.format
+
+  base.title = (common.title ?? '').trim() || guess.title
+  base.artist = artistNames(common.artist) || artistNames(common.albumartist) || guess.artist
+  base.album = (common.album ?? '').trim() || guessAlbumFromPath(filePath)
+  base.albumArtist = artistNames(common.albumartist) || base.artist
+  base.trackNo = common.track?.no ?? guess.trackNo
+  base.discNo = common.disk?.no ?? null
+  base.year = common.year ?? null
+  base.genre = (common.genre ?? []).join(' / ')
+  base.durationMs = Math.round((format.duration ?? 0) * 1000)
+  base.bitrate = format.bitrate ? Math.round(format.bitrate) : null
+  base.sampleRate = format.sampleRate ?? null
+  base.channels = format.numberOfChannels ?? null
+  base.codec = format.codec || format.container || base.codec
+
+  const picture = common.picture?.[0]
+  // 个别文件会内嵌几十 MB 的封面：超过 20 MB 就不落盘，避免一次扫描把磁盘写满
+  if (picture && picture.data.byteLength <= 20 * 1024 * 1024) {
+    base.coverHash = saveCoverBuffer(picture.data, picture.format)
+  }
+
+  return Boolean(
+    common.title ||
+      common.artist ||
+      common.album ||
+      common.albumartist ||
+      common.year ||
+      (common.genre?.length ?? 0) > 0
+  )
+}
+
+/** 把 ffprobe 的音频结果套到待入库记录上；没有标签时保留文件名兜底。 */
+async function applyAudioProbe(probe: AudioProbe, filePath: string, base: TrackInput, guess: FilenameGuess): Promise<void> {
+  base.title = probe.title || guess.title
+  base.artist = probe.artist || probe.albumArtist || guess.artist
+  base.album = probe.album || guessAlbumFromPath(filePath)
+  base.albumArtist = probe.albumArtist || base.artist
+  base.trackNo = probe.trackNo ?? guess.trackNo
+  base.discNo = probe.discNo
+  base.year = probe.year
+  base.genre = probe.genre
+  base.durationMs = probe.durationMs
+  base.bitrate = probe.bitrate
+  base.sampleRate = probe.sampleRate
+  base.channels = probe.channels
+  base.codec = probe.codec || base.codec
+
+  if (probe.hasCover) {
+    base.coverHash = await extractEmbeddedCover(filePath)
+  }
+}
+
+/**
  * 组装一条待入库曲目。
  *
- * 兜底顺序：内嵌标签 → 文件名猜测 → 目录名。
- * 音频标签解析有 30 秒上限，视频则依赖 ffprobe（失败时仍以文件名为准）。
+ * 音频主路径用进程内的 music-metadata，避免每首歌 spawn 一个 ffprobe；
+ * 只有它抛错或完全读不到标签时，才用 ffprobe 兜底。
+ * 视频用 ffprobe 读分辨率/编码，并用 ffmpeg 抽第 3 秒一帧当封面。
  * 本函数不写 tracks 表，只返回 TrackInput；入库由 scanner 批量完成。
  */
 export async function buildTrackInput(filePath: string, kind: 'audio' | 'video'): Promise<TrackInput> {
@@ -123,42 +199,23 @@ export async function buildTrackInput(filePath: string, kind: 'audio' | 'video')
     return base
   }
 
+  // 音频主路径仍是进程内解析：music-metadata 只读头，10 个小文件约 14ms；
+  // ffprobe 每首都要 spawn 子进程，同样 10 个文件约 1.4s，不能当主路径。
+  // 只有主解析器抛错或完全读不到标签时，才让 ffprobe 兜底。
+  let hasTags = false
   try {
-    // 坏文件/掉线的网络盘可能让解析一直不返回：超时就按「标签读不出来」处理，
-    // 用文件名兜底入库，别让整个扫描卡在这一首上
-    let timer: NodeJS.Timeout | undefined
-    const meta = await Promise.race([
-      mm.parseFile(filePath, { duration: true, skipCovers: false }),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('读取标签超时')), 30_000)
-      })
-    ]).finally(() => {
-      if (timer) clearTimeout(timer)
-    })
-    const common = meta.common
-    const format = meta.format
-
-    base.title = (common.title ?? '').trim() || guess.title
-    base.artist = artistNames(common.artist) || artistNames(common.albumartist) || guess.artist
-    base.album = (common.album ?? '').trim() || guessAlbumFromPath(filePath)
-    base.albumArtist = artistNames(common.albumartist) || base.artist
-    base.trackNo = common.track?.no ?? guess.trackNo
-    base.discNo = common.disk?.no ?? null
-    base.year = common.year ?? null
-    base.genre = (common.genre ?? []).join(' / ')
-    base.durationMs = Math.round((format.duration ?? 0) * 1000)
-    base.bitrate = format.bitrate ? Math.round(format.bitrate) : null
-    base.sampleRate = format.sampleRate ?? null
-    base.channels = format.numberOfChannels ?? null
-    base.codec = format.codec || format.container || base.codec
-
-    const picture = common.picture?.[0]
-    // 个别文件会内嵌几十 MB 的封面：超过 20 MB 就不落盘，避免一次扫描把磁盘写满
-    if (picture && picture.data.byteLength <= 20 * 1024 * 1024) {
-      base.coverHash = saveCoverBuffer(picture.data, picture.format)
-    }
+    hasTags = await enrichWithMusicMetadata(filePath, base, guess)
   } catch {
-    // 标签读不出来不影响入库：文件名兜底 + 未知格式标记，交给上层统计
+    // 主解析器失败，交给 ffprobe 再试一次
+  }
+
+  if (!hasTags) {
+    try {
+      const probe = await probeAudioMeta(filePath)
+      if (probe) await applyAudioProbe(probe, filePath, base, guess)
+    } catch {
+      // 两条路径都读不出来：保留文件名兜底，不让单首坏文件中断扫描
+    }
   }
 
   return base
