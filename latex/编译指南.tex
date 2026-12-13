@@ -511,18 +511,18 @@ $env:TEMP\LyraSmoke\uninstall.exe /S
 
 \section{附：重新生成这三份 PDF}
 
-三份主文档是 LaTeX 排版的，源文件在 \code{docs/latex/}，公共版式是 \code{lyra-doc.sty}。需要 MiKTeX 或 TeX Live，并用 \code{xelatex}（不是 \code{pdflatex}），因为中文、封面图和字体都依赖 XeTeX。
+三份主文档是 LaTeX 排版的，源文件在 \code{latex/}，公共版式是 \code{lyra-doc.sty}。需要 MiKTeX 或 TeX Live，并用 \code{xelatex}（不是 \code{pdflatex}），因为中文、封面图和字体都依赖 XeTeX。
 
 \begin{lstlisting}
-cd docs/latex
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../pdf "使用指南.tex"
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../pdf "编译指南.tex"
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../pdf "部署文档.tex"
+cd latex
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "使用指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "编译指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "部署文档.tex"
 \end{lstlisting}
 
 每份跑两遍，第二遍才会把目录、页码和 \code{LastPage} 交叉引用补齐。
 
-注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../pdf'}。编译目录必须是 \code{docs/latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../screenshots} 和 \code{../../assets}。
+注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../docs/pdf'}。编译目录必须是 \code{latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../docs/screenshots} 和 \code{../assets}。
 
 如果只想检查版式，不要加 \code{-quiet}：它会把真正的 LaTeX 错误一起吞掉，只剩 MiKTeX 的更新提示。排错时直接看 \code{docs/pdf/*.log} 里的第一个 \code{!} 或 \code{Missing \$ inserted}。
 

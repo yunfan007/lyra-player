@@ -131,7 +131,7 @@ npm run build          # 编译到 code/out/
 npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 ```
 
-需要 Node 20+、VS Build Tools（`better-sqlite3` 与 MSVC 链接）和 Rust stable（安装器）。完整依赖、原生模块 ABI、图标替换与排错见 [`docs/latex/编译指南.tex`](docs/latex/编译指南.tex)。
+需要 Node 20+、VS Build Tools（`better-sqlite3` 与 MSVC 链接）和 Rust stable（安装器）。完整依赖、原生模块 ABI、图标替换与排错见 [`latex/编译指南.tex`](latex/编译指南.tex)。
 
 ## 源码与产物
 
@@ -143,7 +143,7 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 | `code/src/renderer/` | Vue 3 界面、播放器、歌词窗 |
 | `code/native/` | C++ Node-API：文件头嗅探 + Windows 音频硬件信息 |
 | `code/installer/` | Rust 原生 Windows 安装器与卸载器 |
-| `docs/latex/` | 使用、编译、部署三份文档源 |
+| `latex/` | 使用、编译、部署三份文档源 |
 | `docs/screenshots/` | README 与文档使用的界面截图 |
 | `code/examples/` | 可直接导入的 Lys 示例扩展 |
 | `assets/` | 图标、托盘图与品牌资源 |
@@ -153,11 +153,11 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/latex/使用指南.tex`](docs/latex/使用指南.tex) | 建库、播放、歌单、歌词、快捷键 |
-| [`docs/latex/编译指南.tex`](docs/latex/编译指南.tex) | 环境、门禁、两种包、离线与排错 |
-| [`docs/latex/部署文档.tex`](docs/latex/部署文档.tex) | 安装、便携、数据迁移与发布验收 |
+| [`latex/使用指南.tex`](latex/使用指南.tex) | 建库、播放、歌单、歌词、快捷键 |
+| [`latex/编译指南.tex`](latex/编译指南.tex) | 环境、门禁、两种包、离线与排错 |
+| [`latex/部署文档.tex`](latex/部署文档.tex) | 安装、便携、数据迁移与发布验收 |
 
-三份主文档用 XeLaTeX 编译，源文件都在 `docs/latex/`。
+三份主文档用 XeLaTeX 编译，源文件都在 `latex/`。
 
 ## 已知边界
 
