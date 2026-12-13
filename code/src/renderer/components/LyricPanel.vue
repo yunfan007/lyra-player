@@ -17,6 +17,7 @@ const raw = ref('')
 const lines = ref<LyricLine[]>([])
 const loading = ref(false)
 const error = ref('')
+const empty = ref(false)
 const container = ref<HTMLElement | null>(null)
 let loadSeq = 0
 
@@ -29,6 +30,7 @@ watch(
     raw.value = ''
     lines.value = []
     error.value = ''
+    empty.value = false
     if (!id) {
       loading.value = false
       return
@@ -39,7 +41,8 @@ watch(
       // 切歌比读歌词快时，旧歌的歌词不能盖到新歌上
       if (seq !== loadSeq) return
       if (!text) {
-        error.value = '没有找到歌词。把同名 .lrc 放在音频旁边，或安装提供歌词的扩展。'
+        // 纯音乐、没人做歌词的曲子都走这里；不要用「没有歌词」这种失败口吻。
+        empty.value = true
         return
       }
       raw.value = text
@@ -71,6 +74,7 @@ const plain = computed(() => (raw.value ? !lines.value.length : false))
 <template>
   <div ref="container" class="lyrics">
     <div v-if="loading" style="color: var(--text-secondary); font-size: 12px">正在读取歌词…</div>
+    <div v-else-if="empty" class="lyric-empty">纯音乐 · 请欣赏</div>
     <div v-else-if="error" class="lyric-empty">{{ error }}</div>
     <pre v-else-if="plain" style="white-space: pre-wrap; font-family: inherit; font-size: 13px; color: var(--text-secondary)">{{ raw }}</pre>
     <div v-else-if="lines.length">

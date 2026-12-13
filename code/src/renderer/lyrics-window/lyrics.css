@@ -19,7 +19,8 @@ body {
 .stage {
   position: relative;
   height: 100%;
-  padding: 10px 20px 14px;
+  /* 底部留出播放控件的高度；锁定时再收回去，让歌词保持原来的居中位置 */
+  padding: 10px 20px 58px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -44,6 +45,7 @@ body {
 
 .stage.is-locked {
   cursor: default;
+  padding-bottom: 14px;
   background: transparent;
   backdrop-filter: none;
 }
@@ -102,36 +104,121 @@ body {
   -webkit-box-orient: vertical;
 }
 
-.progress {
+/* 非锁定模式的底部控制条：进度可拖动，暂停/上一首/下一首都能直接操作 */
+.controls {
   position: absolute;
-  left: 20px;
-  right: 20px;
-  bottom: 6px;
-  height: 2px;
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px 6px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  background: rgba(10, 12, 16, 0.5);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.controls-buttons {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.ctl-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ctl-btn:hover {
   background: rgba(255, 255, 255, 0.14);
-  border-radius: 2px;
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity 200ms ease;
+  color: #fff;
 }
 
-.stage:hover .progress {
-  opacity: 1;
+.ctl-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
 }
 
-.progress span {
-  display: block;
-  height: 100%;
-  width: 100%;
-  transform-origin: left center;
-  transform: scaleX(0);
+.ctl-play {
+  width: 28px;
+  height: 28px;
+  color: #1b1d22;
   background: var(--accent);
+}
+
+.ctl-play:hover {
+  color: #111318;
+  background: #f0bd7a;
+}
+
+.seek-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.seek-time {
+  flex: 0 0 32px;
+  font-size: 10px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.52);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.seek {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 3px;
+  margin: 0;
+  border: 0;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent) var(--pct, 0%),
+    rgba(255, 255, 255, 0.18) var(--pct, 0%),
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  cursor: pointer;
+}
+
+.seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.stage.is-locked .controls {
+  display: none;
 }
 
 .hint {
   position: absolute;
+  top: 6px;
   right: 12px;
-  bottom: 10px;
   font-size: 11px;
   color: rgba(255, 255, 255, 0.4);
   opacity: 0;
@@ -156,8 +243,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .stage,
   .current,
-  .progress,
-  .hint {
+  .hint,
+  .ctl-btn {
     transition: none;
   }
 }

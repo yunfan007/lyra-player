@@ -166,15 +166,16 @@ export function listTracks(query: TrackQuery): TrackPage {
     // 目录前缀匹配要带分隔符：否则 C:\Music 会把 C:\Music2 里的歌也带出来；
     // 路径里合法的 % / _ 和分隔符本身都要按 LIKE 的转义规则处理
     const root = query.folder.replace(/[\\/]+$/, '')
-    const escapedRoot = root.replace(/[\\%_]/g, (m) => `\\${m}`)
-    const pattern = `${escapedRoot}${sep}%`
+    // 注意末尾的目录分隔符也要转义：只转义 root 会在 pattern 末尾留下一个
+    // 未转义的 `\%`，SQLite 会把它当成「字面量 %」，结果所有目录都查不到歌。
+    const pattern = `${escapeLike(root)}${escapeLike(sep)}%`
     where.push("path LIKE ? ESCAPE '\\'")
     params.push(pattern)
   }
   if (query.search?.trim()) {
     // 反斜杠也是 ESCAPE 字符：不先转义的话，搜索一个 `\` 会变成「匹配 %」的怪结果
     const needle = query.search.trim()
-    const like = `%${needle.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
+    const like = `%${escapeLike(needle)}%`
     where.push('(title LIKE ? ESCAPE \'\\\' OR artist LIKE ? ESCAPE \'\\\' OR album LIKE ? ESCAPE \'\\\')')
     params.push(like, like, like)
   }
@@ -288,6 +289,11 @@ export function listArtists(): ArtistRow[] {
     albumCount: r.album_count,
     coverHash: r.cover_hash
   }))
+}
+
+/** SQLite LIKE 的转义：反斜杠、百分号、下划线都要按 ESCAPE '\' 的规则转。 */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (m) => `\\${m}`)
 }
 
 export interface FolderNode {

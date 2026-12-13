@@ -24,6 +24,9 @@ export interface LyricsWindowApi {
   dragEnd(): void
   contextMenu(): void
   playPause(): void
+  prev(): void
+  next(): void
+  seek(positionMs: number): void
   setLocked(locked: boolean): Promise<boolean>
   setFontSize(size: number): Promise<boolean>
   close(): void

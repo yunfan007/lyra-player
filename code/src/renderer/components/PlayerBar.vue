@@ -7,7 +7,7 @@
  *
  * 维护提示：改动本组件时优先保持既有交互与视觉密度，不要在这里引入跨层业务。
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePlayerStore } from '../stores/player'
 import { useSettingsStore } from '../stores/settings'
@@ -24,8 +24,45 @@ const library = useLibraryStore()
 const desktopLyrics = useDesktopLyricsStore()
 const router = useRouter()
 
+type Mode = 'sequential' | 'shuffle' | 'repeat-one' | 'repeat-all'
+
 const dragging = ref(false)
 const dragValue = ref(0)
+const modeMenuOpen = ref(false)
+const modeWrap = ref<HTMLElement | null>(null)
+
+const modeOptions: Array<{ value: Mode; label: string; hint: string; icon: string }> = [
+  { value: 'sequential', label: '顺序播放', hint: '播到列表末尾就停', icon: 'bi-arrow-right' },
+  { value: 'repeat-all', label: '列表循环', hint: '播完从第一首继续', icon: 'bi-repeat' },
+  { value: 'repeat-one', label: '单曲循环', hint: '当前这首反复播放', icon: 'bi-repeat-1' },
+  { value: 'shuffle', label: '随机播放', hint: '打乱队列顺序', icon: 'bi-shuffle' }
+]
+
+function chooseMode(mode: Mode): void {
+  player.setMode(mode)
+  modeMenuOpen.value = false
+}
+
+function onModeOutside(event: PointerEvent): void {
+  if (!modeMenuOpen.value) return
+  const target = event.target as Node
+  if (modeWrap.value?.contains(target)) return
+  modeMenuOpen.value = false
+}
+
+function onModeKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape') modeMenuOpen.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onModeOutside, true)
+  document.addEventListener('keydown', onModeKey)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onModeOutside, true)
+  document.removeEventListener('keydown', onModeKey)
+})
 
 const cover = computed(() => coverUrl(player.current?.coverHash ?? player.current?.posterHash))
 const duration = computed(() => Math.max(player.durationMs, 1))
@@ -124,9 +161,37 @@ function openAlbum(): void {
 
     <div class="pb-center">
       <div class="pb-controls">
-        <button class="icon-btn" :title="modeTitle" @click="player.cycleMode()">
-          <i class="bi" :class="modeIcon"></i>
-        </button>
+        <div ref="modeWrap" class="pb-mode-wrap">
+          <button
+            class="icon-btn"
+            :class="{ 'is-active': modeMenuOpen }"
+            :title="`${modeTitle} · 点击选择播放模式`"
+            aria-haspopup="menu"
+            :aria-expanded="modeMenuOpen"
+            @click="modeMenuOpen = !modeMenuOpen"
+          >
+            <i class="bi" :class="modeIcon"></i>
+          </button>
+          <div v-if="modeMenuOpen" class="pb-mode-menu" role="menu" aria-label="播放模式">
+            <button
+              v-for="option in modeOptions"
+              :key="option.value"
+              class="pb-mode-item"
+              :class="{ 'is-active': player.mode === option.value }"
+              type="button"
+              role="menuitemradio"
+              :aria-checked="player.mode === option.value"
+              @click="chooseMode(option.value)"
+            >
+              <i class="bi" :class="option.icon"></i>
+              <span class="pb-mode-copy">
+                <span>{{ option.label }}</span>
+                <small>{{ option.hint }}</small>
+              </span>
+              <i v-if="player.mode === option.value" class="bi bi-check2 pb-mode-check"></i>
+            </button>
+          </div>
+        </div>
         <button class="icon-btn" title="上一首 (Ctrl+←)" :disabled="!player.hasTrack" @click="player.prev()">
           <i class="bi bi-skip-start-fill"></i>
         </button>

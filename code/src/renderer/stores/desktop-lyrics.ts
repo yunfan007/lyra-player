@@ -66,7 +66,7 @@ export const useDesktopLyricsStore = defineStore('desktopLyrics', {
         if (parsed.length) lines = parsed
         else plain = text.trim()
       } catch {
-        // 读不到歌词不是错误路径：歌词窗会显示「没有歌词」
+        // 读不到歌词不是错误路径：歌词窗会把曲名当作纯音乐来展示
       }
     },
     push(): void {

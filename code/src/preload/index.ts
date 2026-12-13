@@ -123,7 +123,8 @@ const api: LyraApi = {
     // 播放快照是单向高频通知：主进程据此更新托盘、菜单、任务栏标题与媒体面板。
     reportState: (snapshot: PlayerSnapshot) => ipcRenderer.send(CH.playerState, snapshot),
     onCommand: (cb) => {
-      const handler = (_e: unknown, payload: { action: string }): void => cb(payload.action)
+      const handler = (_e: unknown, payload: { action: string; value?: number }): void =>
+        cb(payload.action, payload.value)
       ipcRenderer.on(CH.playerCommand, handler)
       return () => ipcRenderer.off(CH.playerCommand, handler)
     }

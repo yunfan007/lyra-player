@@ -352,6 +352,15 @@ export function registerIpc(ctx: Ctx): void {
   ipcMain.on(CH.lyricsWindowDragEnd, () => stopLyricsDrag())
   ipcMain.on(CH.lyricsWindowMenu, () => popupLyricsMenu())
   ipcMain.on(CH.lyricsWindowCommand, (_e, action: string) => {
+    if (typeof action !== 'string') return
+    // 歌词窗不能直接碰播放引擎，所有指令都转给主界面；seek 额外带毫秒值，
+    // 走单独的 payload 让 preload 能区分「跳到指定位置」和普通播放命令。
+    if (action.startsWith('seek:')) {
+      const position = Number(action.slice(5))
+      if (!Number.isFinite(position) || position < 0) return
+      getMainWindow()?.webContents.send(CH.playerCommand, { action: 'seek', value: position })
+      return
+    }
     getMainWindow()?.webContents.send(CH.playerCommand, { action })
   })
   ipcMain.on(CH.lyricsWindowData, (_e, payload: LyricsWindowData) => {

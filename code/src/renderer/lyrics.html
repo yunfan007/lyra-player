@@ -13,8 +13,31 @@
       <div class="meta" id="meta"></div>
       <div class="line current" id="current">Lyra</div>
       <div class="line next" id="next"></div>
-      <div class="progress" aria-hidden="true"><span id="bar"></span></div>
       <div class="hint" id="hint">拖动移动 · 双击暂停 · 右键更多</div>
+      <div class="controls" id="controls">
+        <div class="controls-buttons">
+          <button class="ctl-btn" id="prev" type="button" title="上一首" aria-label="上一首">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 2h1.5v12H4zM12 2v12L6 8l6-6z" />
+            </svg>
+          </button>
+          <button class="ctl-btn ctl-play" id="play" type="button" title="播放/暂停" aria-label="播放或暂停">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path id="play-icon" d="M4 2l10 6-10 6V2z" />
+            </svg>
+          </button>
+          <button class="ctl-btn" id="next" type="button" title="下一首" aria-label="下一首">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10.5 2H12v12h-1.5zM4 2l6 6-6 6V2z" />
+            </svg>
+          </button>
+        </div>
+        <div class="seek-row">
+          <span class="seek-time" id="elapsed">0:00</span>
+          <input class="seek" id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度" />
+          <span class="seek-time" id="total">0:00</span>
+        </div>
+      </div>
     </div>
     <script type="module" src="/lyrics-window/main.ts"></script>
   </body>

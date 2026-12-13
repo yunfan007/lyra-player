@@ -443,7 +443,7 @@ onMounted(async () => {
             <div class="setting-row">
               <div class="setting-label">
                 <span class="name">播放模式</span>
-                <span class="hint">也可在播放条左侧循环切换</span>
+                <span class="hint">也可在播放条左侧点模式图标选择</span>
               </div>
               <select
                 class="form-select"

@@ -8,7 +8,17 @@ const currentEl = document.getElementById('current') as HTMLDivElement
 const nextEl = document.getElementById('next') as HTMLDivElement
 const metaEl = document.getElementById('meta') as HTMLDivElement
 const hintEl = document.getElementById('hint') as HTMLDivElement
-const bar = document.getElementById('bar') as HTMLSpanElement
+const controlsEl = document.getElementById('controls') as HTMLDivElement
+const prevEl = document.getElementById('prev') as HTMLButtonElement
+const playEl = document.getElementById('play') as HTMLButtonElement
+const nextElBtn = document.getElementById('next') as HTMLButtonElement
+const playIcon = document.querySelector('#play-icon') as SVGPathElement
+const seekEl = document.getElementById('seek') as HTMLInputElement
+const elapsedEl = document.getElementById('elapsed') as HTMLSpanElement
+const totalEl = document.getElementById('total') as HTMLSpanElement
+
+const PLAY_PATH = 'M4 2l10 6-10 6V2z'
+const PAUSE_PATH = 'M3 2h3v12H3V2zm7 0h3v12h-3V2z'
 
 let data: LyricsWindowData | null = null
 let lines: LyricLine[] = []
@@ -16,6 +26,7 @@ let activeIndex = -2
 let trackKey = ''
 let dragging = false
 let locked = false
+let seeking = false
 
 /** 主界面每 200ms 推一帧，中间这段用本地时钟补上，字才不会像在跳格 */
 function positionAt(now: number): number {
@@ -24,6 +35,33 @@ function positionAt(now: number): number {
   const drift = Math.min(1200, Math.max(0, now - data.sentAt))
   const pos = data.positionMs + drift
   return data.durationMs > 0 ? Math.min(pos, data.durationMs) : pos
+}
+
+function formatTime(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+/**
+ * 进度条不是装饰：拖动时先本地预览，松手才把 seek 交给主界面。
+ * 如果不设 seeking 锁，主界面 200ms 一帧的 position 会把滑块不断拽回去。
+ */
+function paintProgress(pos: number): void {
+  const duration = data?.durationMs ?? 0
+  const shown = seeking ? Number(seekEl.value) / 1000 * duration : pos
+  const pct = duration > 0 ? Math.min(1, Math.max(0, shown / duration)) : 0
+  seekEl.style.setProperty('--pct', `${pct * 100}%`)
+  if (!seeking) seekEl.value = String(Math.round(pct * 1000))
+  elapsedEl.textContent = formatTime(shown)
+  totalEl.textContent = formatTime(duration)
+  seekEl.disabled = duration <= 0
+}
+
+function paintControls(): void {
+  const playing = Boolean(data?.playing)
+  playIcon.setAttribute('d', playing ? PAUSE_PATH : PLAY_PATH)
+  playEl.title = playing ? '暂停' : '播放'
+  playEl.setAttribute('aria-label', playing ? '暂停' : '播放')
 }
 
 function setConfig(config: LyricsWindowConfig): void {
@@ -68,13 +106,15 @@ function paintLine(): void {
   } else if (activeIndex !== -4) {
     activeIndex = -4
     currentEl.classList.remove('is-plain')
-    currentEl.textContent = data.title ? `♪ ${data.title}` : 'Lyra'
-    nextEl.textContent = data.title ? '没有歌词 · 把同名 .lrc 放在音频旁边' : '未在播放'
+    // 没抓到时轴歌词不代表出错：纯音乐、未匹配的 LRC 都走这个分支。
+    // 不要把「没有歌词」甩给用户，直接用曲名 + 一句可读的欣赏提示。
+    currentEl.textContent = data.title ? `♪ ${data.title}` : '纯音乐 · 请欣赏'
+    nextEl.textContent = data.title ? '纯音乐 · 请欣赏' : '选一首歌，让桌面有声音'
   }
 
   currentEl.classList.toggle('is-paused', !data.playing)
-  const pct = data.durationMs > 0 ? Math.min(1, Math.max(0, pos / data.durationMs)) : 0
-  bar.style.transform = `scaleX(${pct})`
+  paintProgress(pos)
+  paintControls()
 }
 
 function loop(): void {
@@ -90,6 +130,7 @@ api.onData((payload) => {
     trackKey = key
     lines = Array.isArray(payload.lines) ? payload.lines : []
     activeIndex = -2
+    seeking = false
     paintMeta()
   } else if (Array.isArray(payload.lines)) {
     // 歌词可能比播放状态晚到，也可能在同一首里被扩展补上/撤掉：以主进程这一帧为准
@@ -135,6 +176,8 @@ window.addEventListener('blur', stopDrag)
 
 stage.addEventListener('dblclick', (event) => {
   if (locked) return
+  // 双击播放/进度条不应再冒泡成「整窗双击暂停」，否则一次双击会切三次。
+  if (event.target instanceof Element && event.target.closest('#controls')) return
   event.preventDefault()
   api.playPause()
 })
@@ -142,7 +185,29 @@ stage.addEventListener('dblclick', (event) => {
 stage.addEventListener('contextmenu', (event) => {
   event.preventDefault()
   if (locked) return
+  if (event.target instanceof Element && event.target.closest('#controls')) return
   api.contextMenu()
+})
+
+// 控件区不能触发整窗拖动：按钮和进度条上的 pointerdown 到此为止。
+controlsEl.addEventListener('pointerdown', (event) => event.stopPropagation())
+prevEl.addEventListener('click', () => api.prev())
+nextElBtn.addEventListener('click', () => api.next())
+playEl.addEventListener('click', () => api.playPause())
+
+seekEl.addEventListener('input', () => {
+  seeking = true
+  const duration = data?.durationMs ?? 0
+  const shown = duration > 0 ? (Number(seekEl.value) / 1000) * duration : 0
+  const pct = duration > 0 ? shown / duration : 0
+  seekEl.style.setProperty('--pct', `${Math.min(1, Math.max(0, pct)) * 100}%`)
+  elapsedEl.textContent = formatTime(shown)
+})
+seekEl.addEventListener('change', () => {
+  const duration = data?.durationMs ?? 0
+  const target = duration > 0 ? (Number(seekEl.value) / 1000) * duration : 0
+  seeking = false
+  if (duration > 0) api.seek(target)
 })
 
 // 锁定后鼠标事件全部穿透，但窗口如果还持有键盘焦点，Esc 必须能把锁定解除。

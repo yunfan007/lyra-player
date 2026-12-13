@@ -866,6 +866,98 @@
   gap: var(--space-3);
 }
 
+/* 播放模式弹层：四种模式一次列清，比反复点图标猜下一个模式直观 */
+.pb-mode-wrap {
+  position: relative;
+  display: flex;
+}
+
+.pb-mode-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  width: 210px;
+  z-index: 1200;
+  padding: 4px;
+  transform: translateX(-50%);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  animation: mode-menu-in 100ms ease-out;
+  transform-origin: bottom center;
+}
+
+@keyframes mode-menu-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+
+.pb-mode-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pb-mode-item:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.pb-mode-item.is-active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.pb-mode-item > .bi:first-child {
+  width: 16px;
+  flex: 0 0 16px;
+  text-align: center;
+}
+
+.pb-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pb-mode-copy > span {
+  font-size: var(--text-sm);
+  line-height: 1.25;
+}
+
+.pb-mode-copy small {
+  font-size: var(--text-2xs);
+  line-height: 1.25;
+  color: var(--text-secondary);
+}
+
+.pb-mode-item.is-active .pb-mode-copy small,
+.pb-mode-item:hover .pb-mode-copy small {
+  color: color-mix(in srgb, var(--primary) 68%, var(--text-secondary));
+}
+
+.pb-mode-check {
+  flex: 0 0 14px;
+  font-size: 13px;
+}
+
 .pb-play {
   width: 36px;
   height: 36px;

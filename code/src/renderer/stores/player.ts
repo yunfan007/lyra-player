@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { markRaw, shallowRef } from 'vue'
+import { markRaw, shallowRef, watch } from 'vue'
 import type { Track } from '@shared/types'
 import { coverUrl } from '@shared/media'
 import { placeInQueue } from '@shared/queue'
@@ -81,15 +81,23 @@ export const usePlayerStore = defineStore('player', {
       created.setMuted(settings.data.muted)
       created.setEqEnabled(settings.data.eqEnabled)
       this.mode = settings.data.queueMode
+      // 设置页也可以改播放模式；不监听的话那边切了要重启才生效。
+      watch(
+        () => settings.data.queueMode,
+        (mode) => {
+          this.mode = mode
+        }
+      )
       settings.data.eqBands.forEach((gain, index) => created.setBand(index, gain))
       created.setPreamp(settings.data.eqGain)
 
-      window.lyra.player.onCommand((action) => {
+      window.lyra.player.onCommand((action, value) => {
         if (action === 'play') void this.resume()
         else if (action === 'pause') this.pause()
         else if (action === 'toggle') void this.toggle()
         else if (action === 'next') void this.next()
         else if (action === 'prev') void this.prev()
+        else if (action === 'seek' && typeof value === 'number') this.seek(value)
       })
 
       this.bindMediaSession()

@@ -154,7 +154,7 @@ export interface LyraApi {
   }
   player: {
     reportState(snapshot: PlayerSnapshot): void
-    onCommand(cb: (action: string) => void): () => void
+    onCommand(cb: (action: string, value?: number) => void): () => void
   }
   ui: {
     onCommand(cb: (command: UiCommand) => void): () => void
