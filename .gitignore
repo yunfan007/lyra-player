@@ -1,11 +1,11 @@
 node_modules/
 out/
 dist/
-source/release/
-source/native/build/
-source/installer/target/
+code/release/
+code/native/build/
+code/installer/target/
 release/docs/
-source/docs/pdf/
+code/docs/pdf/
 *.log
 .DS_Store
 Thumbs.db

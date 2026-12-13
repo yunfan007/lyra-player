@@ -20,7 +20,7 @@ Lyra 不是“又一个网页套壳播放器”。它只做一件事：把你已
 - 扫描、搜索、播放、歌词、转码全部在本机完成
 - 界面按桌面程序做：自绘标题栏、可拖列宽、虚拟表格，不是把网页塞进窗口
 
-![Lyra 音乐库](source/docs/screenshots/01-library.png)
+![Lyra 音乐库](code/docs/screenshots/01-library.png)
 
 ## 它适合谁
 
@@ -55,7 +55,7 @@ Lyra 的工作，就是把这些东西整理到“可以随手点开”的程度
 
 主界面收进托盘、最小化、被游戏盖住，它都还在。双击暂停，右键调字号，锁定后鼠标穿透。`Ctrl + Alt + D` 全局开关，`Ctrl + Alt + L` 锁定/解锁。
 
-![正在播放](source/docs/screenshots/11-now-playing.png)
+![正在播放](code/docs/screenshots/11-now-playing.png)
 
 ### 转码：不是“能转就行”
 
@@ -65,7 +65,7 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 加密格式（ncm / qmc / mflac / mgg / kgm / kwm / tm\*）在扫描、播放、转码三处统一拒绝。不实现、不引导、不“帮你找工具”。
 
-![格式转码](source/docs/screenshots/07-tools.png)
+![格式转码](code/docs/screenshots/07-tools.png)
 
 ### 扩展：不跑 JS，跑一门为它设计的小语言
 
@@ -73,13 +73,13 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 这不是为了炫技，而是因为“把 JS 关进沙箱”永远是在追漏洞。换一门从根上没有这些能力的语言，边界才是真的。
 
-`source/examples/extensions/` 里有两个能直接导入的例子：一个水墨主题，一个“45 分钟后暂停”。
+`code/examples/extensions/` 里有两个能直接导入的例子：一个水墨主题，一个“45 分钟后暂停”。
 
-![扩展设置](source/docs/screenshots/09-settings-extensions.png)
+![扩展设置](code/docs/screenshots/09-settings-extensions.png)
 
 ### C++ 只出现在该出现的地方
 
-`source/native/` 是一个 Node-API 原生模块，做两件 Electron 不擅长、但真实路径上用得上的事：
+`code/native/` 是一个 Node-API 原生模块，做两件 Electron 不擅长、但真实路径上用得上的事：
 
 - `sniff(path)`：每次扫描判断文件时，读前 512 字节，认出 NCM / QMC 加密容器和常见音视频容器头
 - `audioInfo()`：通过 Windows Core Audio 读取默认输出设备、共享模式采样率、位深和声道数，设置页「关于」直接显示
@@ -97,7 +97,7 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 - 深浅双主题 × 三种强调色
 - 扩展只能覆盖颜色 token，改不了尺寸和布局
 
-![专辑](source/docs/screenshots/02-albums.png)
+![专辑](code/docs/screenshots/02-albums.png)
 
 ## 下载
 
@@ -126,37 +126,37 @@ npm ci
 npm run build:native   # C++ 原生模块
 npm run dev            # 开发模式
 
-npm run build          # 编译到 source/out/
-npm run pack:win       # 原生模块 + 安装版 + 便携版到 source/release/
+npm run build          # 编译到 code/out/
+npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 ```
 
-需要 Node 20+、VS Build Tools（`better-sqlite3` 与 MSVC 链接）和 Rust stable（安装器）。完整依赖、原生模块 ABI、图标替换与排错见 [`source/latex/编译指南.tex`](source/latex/编译指南.tex)。
+需要 Node 20+、VS Build Tools（`better-sqlite3` 与 MSVC 链接）和 Rust stable（安装器）。完整依赖、原生模块 ABI、图标替换与排错见 [`code/latex/编译指南.tex`](code/latex/编译指南.tex)。
 
 ## 源码与产物
 
 | 路径 | 内容 |
 | --- | --- |
-| `source/src/main/` | Electron 主进程、窗口、托盘、媒体键 |
-| `source/src/preload/` | 隔离的 preload API |
-| `source/src/shared/` | 共享类型、LRC、队列与 Lys 解释器 |
-| `source/src/renderer/` | Vue 3 界面、播放器、歌词窗 |
-| `source/native/` | C++ Node-API：文件头嗅探 + Windows 音频硬件信息 |
-| `source/installer/` | Rust 原生 Windows 安装器与卸载器 |
-| `source/latex/` | 使用、编译、部署三份文档源 |
-| `source/docs/screenshots/` | README 与文档使用的界面截图 |
-| `source/examples/` | 可直接导入的 Lys 示例扩展 |
-| `source/build/` | 图标、托盘图与品牌资源 |
+| `code/src/main/` | Electron 主进程、窗口、托盘、媒体键 |
+| `code/src/preload/` | 隔离的 preload API |
+| `code/src/shared/` | 共享类型、LRC、队列与 Lys 解释器 |
+| `code/src/renderer/` | Vue 3 界面、播放器、歌词窗 |
+| `code/native/` | C++ Node-API：文件头嗅探 + Windows 音频硬件信息 |
+| `code/installer/` | Rust 原生 Windows 安装器与卸载器 |
+| `code/latex/` | 使用、编译、部署三份文档源 |
+| `code/docs/screenshots/` | README 与文档使用的界面截图 |
+| `code/examples/` | 可直接导入的 Lys 示例扩展 |
+| `code/build/` | 图标、托盘图与品牌资源 |
 | `release/` | 1.0.0 安装包与便携包 |
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [`source/latex/使用指南.tex`](source/latex/使用指南.tex) | 建库、播放、歌单、歌词、快捷键 |
-| [`source/latex/编译指南.tex`](source/latex/编译指南.tex) | 环境、门禁、两种包、离线与排错 |
-| [`source/latex/部署文档.tex`](source/latex/部署文档.tex) | 安装、便携、数据迁移与发布验收 |
+| [`code/latex/使用指南.tex`](code/latex/使用指南.tex) | 建库、播放、歌单、歌词、快捷键 |
+| [`code/latex/编译指南.tex`](code/latex/编译指南.tex) | 环境、门禁、两种包、离线与排错 |
+| [`code/latex/部署文档.tex`](code/latex/部署文档.tex) | 安装、便携、数据迁移与发布验收 |
 
-三份主文档用 XeLaTeX 编译，源文件都在 `source/latex/`。
+三份主文档用 XeLaTeX 编译，源文件都在 `code/latex/`。
 
 ## 已知边界
 
