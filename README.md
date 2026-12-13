@@ -22,6 +22,13 @@ Lyra 不是“又一个网页套壳播放器”。它只做一件事：把你已
 
 ![Lyra 音乐库](docs/screenshots/01-library.png)
 
+## 1.1.0 更新
+
+- **退出不再弹主进程错误**：窗口状态落库之后再关闭数据库，歌词窗的延迟存盘也会在退出前收干净
+- **桌面歌词锁定可解除**：播放条新增锁定/解锁按钮；歌词窗锁定后会直接显示“Esc 解锁”提示，窗口内按 Esc 也能恢复
+- **静音后拖音量立即生效**：手动调音量会同步解除音频引擎静音，不再需要先点一次音量图标
+- **音乐库一键播放全部**：工具栏新增“播放全部”，没有搜索时播放整个曲库，有搜索时播放当前结果
+
 ## 它适合谁
 
 你的音乐可能来自很多地方：旧硬盘、下载站、CD 抓轨、朋友拷来的文件夹。它们通常有几个共同点：
@@ -54,7 +61,7 @@ Lyra 的工作，就是把这些东西整理到“可以随手点开”的程度
 
 不是右下角弹一条黑边，而是一个真正透明、置顶、可拖动的歌词窗口。
 
-主界面收进托盘、最小化、被游戏盖住，它都还在。双击暂停，右键调字号，锁定后鼠标穿透。`Ctrl + Alt + D` 全局开关，`Ctrl + Alt + L` 锁定/解锁。
+主界面收进托盘、最小化、被游戏盖住，它都还在。双击暂停，右键调字号，锁定后鼠标穿透。`Ctrl + Alt + D` 全局开关，`Ctrl + Alt + L` 锁定/解锁；锁死后还可以在窗口内按 `Esc`，或点播放条上的锁图标解锁。
 
 ![正在播放](docs/screenshots/11-now-playing.png)
 
@@ -102,18 +109,18 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 ## 下载
 
-到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.0.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
+到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.1.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
 
 | 包 | 适合谁 |
 | --- | --- |
-| [`Lyra-1.0.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.0.0/Lyra-1.0.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式，卸载走系统设置。 |
-| [`Lyra-1.0.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.0.0/Lyra-1.0.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
+| [`Lyra-1.1.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.1.0/Lyra-1.1.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式，卸载走系统设置。 |
+| [`Lyra-1.1.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.1.0/Lyra-1.1.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
 
 两个包都**没有代码签名**。首次运行若被 SmartScreen 拦下，点“更多信息 → 仍要运行”。
 
 ### 三步开始
 
-1. 运行 `Lyra-1.0.0-Setup.exe`，或解压便携包后双击 exe
+1. 运行 `Lyra-1.1.0-Setup.exe`，或解压便携包后双击 exe
 2. 左侧「添加文件夹」，选你的音乐目录
 3. 双击任意一首
 
@@ -147,7 +154,7 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 | `docs/screenshots/` | README 与文档使用的界面截图 |
 | `code/examples/` | 可直接导入的 Lys 示例扩展 |
 | `assets/` | 图标、托盘图与品牌资源 |
-| `release/` | 1.0.0 安装包与便携包 |
+| `release/` | 1.1.0 安装包与便携包 |
 
 ## 文档
 
