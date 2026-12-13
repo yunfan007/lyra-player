@@ -336,6 +336,16 @@ function Invoke-Clean {
 
 function Read-Menu {
     while ($true) {
+        # 每一轮都从空选择开始，避免上一次非法输入残留已选中的编号。
+        $script:MenuDeps = $false
+        $script:MenuNative = $false
+        $script:MenuApp = $false
+        $script:MenuInstaller = $false
+        $script:MenuPackage = $false
+        $script:MenuDocs = $false
+        $script:MenuAll = $false
+        $script:MenuClean = $false
+
         Write-Section "Lyra 构建脚本 · 版本 $script:Version"
         Write-Host '  1) 安装依赖（npm ci）'
         Write-Host '  2) 编译 C++ 原生模块'
@@ -389,15 +399,6 @@ $hasTaskSwitch = $All -or $Deps -or $Native -or $App -or $Installer -or $Package
 
 try {
     if (-not $hasTaskSwitch -and -not $Clean) {
-        $script:MenuDeps = $false
-        $script:MenuNative = $false
-        $script:MenuApp = $false
-        $script:MenuInstaller = $false
-        $script:MenuPackage = $false
-        $script:MenuDocs = $false
-        $script:MenuAll = $false
-        $script:MenuClean = $false
-
         if (-not (Read-Menu)) {
             Write-Host '已退出。' -ForegroundColor DarkGray
             return
