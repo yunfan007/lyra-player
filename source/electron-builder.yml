@@ -1,0 +1,57 @@
+appId: studio.lyra.player
+productName: Lyra
+copyright: Copyright © 2026 Lyra
+
+directories:
+  buildResources: build
+  output: release
+
+# 主进程用 electron-vite 打包成单文件，依赖保持外置；onlyShip 必要内容，避免把 demo/文档塞进安装包。
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+  - '!**/{.eslintrc,.prettierrc,tsconfig*.json,vitest.config.ts}'
+
+# ffmpeg / ffprobe 是原生可执行文件，必须解包到 app.asar.unpacked 才能真正被 spawn。
+asarUnpack:
+  - node_modules/@ffmpeg-installer/**
+  - node_modules/@ffprobe-installer/**
+  - node_modules/better-sqlite3/**
+
+# 运行时窗口图标从 resources/icon.png 取；托盘用 16/32 两档 PNG（nativeImage 不认 ICO）
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+  - from: build/tray-16.png
+    to: tray-16.png
+  - from: build/tray-32.png
+    to: tray-32.png
+  # C++ 文件头嗅探器；Node-API 模块，不打进 asar，运行时从 resources/native 加载
+  - from: native/build/Release/lyra_sniff.node
+    to: native/lyra_sniff.node
+  # 安装包/便携版里也带一份许可协议，而不是只在仓库里放着
+  - from: LICENSE.md
+    to: LICENSE.md
+
+# 已用 electron-builder install-app-deps 针对 Electron ABI 重建过 better-sqlite3，
+# 打包时不再触发二次重编译（离线环境里重编译容易卡在下载头文件）。
+npmRebuild: false
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: portable
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+
+# 安装版由 installer/ 里的 Rust 原生安装器生成，不再使用 NSIS。
+# electron-builder 只负责产出 win-unpacked 与便携版 exe，随后由
+# scripts/build-installer.ps1 把 win-unpacked 追加进 lyra-setup.exe。
+
+# 便携版是自解压的单文件 exe：启动时把 PORTABLE_EXECUTABLE_DIR 传给主进程，
+# 主进程据此把 userData 放到 exe 旁边的 LyraData（见 src/main/index.ts）。
+portable:
+  artifactName: ${productName}-${version}-portable-${arch}.${ext}
+  requestExecutionLevel: user

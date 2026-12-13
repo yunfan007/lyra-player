@@ -1,0 +1,50 @@
+{
+  "name": "lyra",
+  "version": "1.0.0",
+  "description": "Lyra · 离线本地音乐库",
+  "main": "./out/main/index.js",
+  "author": "yunfan007",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "build": "electron-vite build",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.web.json --composite false && tsc --noEmit -p tsconfig.node.json --composite false",
+    "lint": "eslint \"src/**/*.{ts,vue}\"",
+    "format": "prettier --write \"src/**/*.{ts,vue,scss}\"",
+    "build:native": "node-gyp rebuild --directory native",
+    "pack:win": "npm run build:native && npm run build && electron-builder --win && pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1",
+    "postinstall": "electron-builder install-app-deps"
+  },
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@ffprobe-installer/ffprobe": "^1.4.1",
+    "better-sqlite3": "^11.5.0",
+    "music-metadata": "^7.14.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/node": "^22.9.0",
+    "@typescript-eslint/eslint-plugin": "^8.15.0",
+    "@typescript-eslint/parser": "^8.15.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "bootstrap": "^5.3.3",
+    "bootstrap-icons": "^1.11.3",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^2.3.0",
+    "eslint": "^8.57.1",
+    "eslint-plugin-vue": "^9.31.0",
+    "node-gyp": "^11.5.0",
+    "pinia": "^2.2.6",
+    "prettier": "^3.3.3",
+    "sass": "^1.81.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vue": "^3.5.13",
+    "vue-router": "^4.4.5",
+    "vue-tsc": "^2.1.10"
+  }
+}
