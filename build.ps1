@@ -5,6 +5,7 @@
 
 .DESCRIPTION
     不传任务参数时进入交互菜单；传了任务参数则按参数执行。
+    交互菜单支持键盘操作：↑/↓ 移动，Space 选择，Enter 执行，A 全选任务，N 清空，Q 退出。
     -Package 会自动补齐它依赖的步骤（依赖安装、C++ 原生模块、Electron 应用、Rust 安装器）。
 
 .PARAMETER All
@@ -334,7 +335,150 @@ function Invoke-Clean {
 # 交互菜单
 # ---------------------------------------------------------------------------
 
-function Read-Menu {
+$script:MenuItems = @(
+    [pscustomobject]@{ Key = '1'; Label = '安装依赖（npm ci）' }
+    [pscustomobject]@{ Key = '2'; Label = '编译 C++ 原生模块' }
+    [pscustomobject]@{ Key = '3'; Label = '编译 Electron 应用（typecheck + lint + build）' }
+    [pscustomobject]@{ Key = '4'; Label = '编译 Rust 安装器' }
+    [pscustomobject]@{ Key = '5'; Label = '构建安装版 + 便携版' }
+    [pscustomobject]@{ Key = '6'; Label = '编译 LaTeX 文档' }
+    [pscustomobject]@{ Key = '7'; Label = '全部任务（1-6）' }
+    [pscustomobject]@{ Key = '8'; Label = '清理构建中间物' }
+)
+
+function Set-Menu-Result {
+    param([bool[]]$Selected)
+    $script:MenuDeps = $Selected[0]
+    $script:MenuNative = $Selected[1]
+    $script:MenuApp = $Selected[2]
+    $script:MenuInstaller = $Selected[3]
+    $script:MenuPackage = $Selected[4]
+    $script:MenuDocs = $Selected[5]
+    $script:MenuAll = $Selected[6]
+    $script:MenuClean = $Selected[7]
+}
+
+function Update-Menu-AllFlag {
+    $allSelected = $true
+    for ($i = 0; $i -lt 6; $i++) {
+        if (-not $script:MenuSelected[$i]) {
+            $allSelected = $false
+            break
+        }
+    }
+    $script:MenuSelected[6] = $allSelected
+}
+
+function Toggle-Menu-Item {
+    param([int]$Index)
+
+    if ($Index -eq 6) {
+        # 7 是“全部 1-6”的快捷开关：开则全选，关则全不选。
+        $newValue = -not $script:MenuSelected[6]
+        for ($i = 0; $i -lt 6; $i++) {
+            $script:MenuSelected[$i] = $newValue
+        }
+        $script:MenuSelected[6] = $newValue
+        return
+    }
+
+    $script:MenuSelected[$Index] = -not $script:MenuSelected[$Index]
+    if ($Index -lt 6) {
+        Update-Menu-AllFlag
+    }
+}
+
+function Select-All-Menu {
+    for ($i = 0; $i -lt 6; $i++) {
+        $script:MenuSelected[$i] = $true
+    }
+    $script:MenuSelected[6] = $true
+    # 8 是清理，不跟随“全选任务”，避免误删构建缓存。
+}
+
+function Clear-All-Menu {
+    for ($i = 0; $i -lt $script:MenuSelected.Length; $i++) {
+        $script:MenuSelected[$i] = $false
+    }
+}
+
+function Read-KeyboardMenu {
+    $script:MenuSelected = New-Object 'bool[]' $script:MenuItems.Count
+    $script:MenuCursor = 0
+    $script:MenuMessage = ''
+
+    while ($true) {
+        Clear-Host
+        Write-Host ''
+        Write-Host '  Lyra 构建脚本' -ForegroundColor Cyan
+        Write-Host "  版本 $script:Version  ·  $script:ProjectRoot" -ForegroundColor DarkGray
+        Write-Host ''
+        Write-Host '  ↑/↓ 移动    Space 选择    Enter 执行    A 全选任务    N 清空    Q 退出' -ForegroundColor DarkGray
+        Write-Host ''
+
+        for ($i = 0; $i -lt $script:MenuItems.Count; $i++) {
+            $item = $script:MenuItems[$i]
+            $checked = if ($script:MenuSelected[$i]) { '[x]' } else { '[ ]' }
+            $marker = if ($i -eq $script:MenuCursor) { '>' } else { ' ' }
+            $line = "  $marker $checked $($item.Key). $($item.Label)"
+            if ($i -eq $script:MenuCursor) {
+                Write-Host $line -ForegroundColor Black -BackgroundColor Cyan
+            } else {
+                Write-Host $line
+            }
+        }
+
+        $count = @($script:MenuSelected | Where-Object { $_ }).Count
+        Write-Host ''
+        Write-Host "  已选 $count 项" -ForegroundColor DarkGray
+        if ($script:MenuMessage) {
+            Write-Host "  $script:MenuMessage" -ForegroundColor Yellow
+        }
+
+        $key = [Console]::ReadKey($true)
+        $script:MenuMessage = ''
+
+        if ($key.Key -eq [ConsoleKey]::UpArrow) {
+            $script:MenuCursor = ($script:MenuCursor - 1 + $script:MenuItems.Count) % $script:MenuItems.Count
+            continue
+        }
+        if ($key.Key -eq [ConsoleKey]::DownArrow) {
+            $script:MenuCursor = ($script:MenuCursor + 1) % $script:MenuItems.Count
+            continue
+        }
+        if ($key.Key -eq [ConsoleKey]::Spacebar) {
+            Toggle-Menu-Item $script:MenuCursor
+            continue
+        }
+        if ($key.Key -eq [ConsoleKey]::Enter) {
+            if ($count -eq 0) {
+                $script:MenuMessage = '还没有选中任务：先按 Space 勾选，再按 Enter。'
+                continue
+            }
+            Set-Menu-Result $script:MenuSelected
+            Clear-Host
+            return $true
+        }
+        if ($key.Key -eq [ConsoleKey]::Escape) {
+            Clear-Host
+            return $false
+        }
+
+        $char = [char]::ToUpperInvariant($key.KeyChar)
+        if ($char -eq 'A') {
+            Select-All-Menu
+        } elseif ($char -eq 'N') {
+            Clear-All-Menu
+        } elseif ($char -eq 'Q') {
+            Clear-Host
+            return $false
+        } elseif ([int]$char -ge 49 -and [int]$char -le 56) {
+            Toggle-Menu-Item ([int]$char - 49)
+        }
+    }
+}
+
+function Read-NumericMenu {
     while ($true) {
         # 每一轮都从空选择开始，避免上一次非法输入残留已选中的编号。
         $script:MenuDeps = $false
@@ -386,6 +530,21 @@ function Read-Menu {
 
         if ($valid -and $hasTask) { return $true }
         Write-Host '请重新输入。' -ForegroundColor Yellow
+    }
+}
+
+function Read-Menu {
+    # 管道、重定向、CI 环境里没有可读的键盘，退回编号输入。
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+        Write-Host '检测到非交互终端，改用编号输入。' -ForegroundColor DarkGray
+        return Read-NumericMenu
+    }
+
+    try {
+        return Read-KeyboardMenu
+    } catch {
+        Write-Host "键盘菜单不可用，退回编号输入：$($_.Exception.Message)" -ForegroundColor DarkYellow
+        return Read-NumericMenu
     }
 }
 
