@@ -103,6 +103,8 @@ $script:ReleaseDir = Join-Path $script:ProjectRoot 'release'
 $script:LatexDir = Join-Path $script:ProjectRoot 'latex'
 $script:PackageJson = Join-Path $script:CodeDir 'package.json'
 $script:Version = (Get-Content -LiteralPath $script:PackageJson -Raw | ConvertFrom-Json).version
+# 展示用相对路径：根目录只在内部用于定位，不把本机绝对路径打到界面上。
+$script:ProjectRootDisplay = [System.IO.Path]::GetRelativePath((Get-Location).Path, $script:ProjectRoot)
 
 function Write-Section {
     param([string]$Title)
@@ -208,7 +210,8 @@ function Invoke-App {
 function Invoke-Installer {
     Write-Step '编译 Rust 安装器'
     $cargo = Get-RequiredCommand 'cargo'
-    $manifest = Join-Path $script:CodeDir 'installer\Cargo.toml'
+    # 工作目录已经切到 code/，这里只传相对清单路径，避免把本机绝对路径写进构建日志。
+    $manifest = 'installer\Cargo.toml'
     Invoke-External -FilePath $cargo -Arguments @('build', '--release', '--manifest-path', $manifest) -WorkingDirectory $script:CodeDir
 }
 
@@ -228,7 +231,8 @@ function Invoke-Package {
     }
 
     # Rust 安装器在 Invoke-Installer 里已经编译过；这里跳过 cargo，只做打包。
-    $installerScript = Join-Path $script:CodeDir 'scripts\build-installer.ps1'
+    # 子脚本用相对路径调用，工作目录仍是 code/。
+    $installerScript = 'scripts\build-installer.ps1'
     $pwsh = Get-RequiredCommand 'pwsh'
     Invoke-External -FilePath $pwsh -Arguments @(
         '-NoProfile',
@@ -277,8 +281,14 @@ function Invoke-Docs {
         throw "latex/ 下没有 .tex 文件。"
     }
 
-    $tempOut = Join-Path ([System.IO.Path]::GetTempPath()) ('lyra-docs-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $tempOut | Out-Null
+    # .build 放在 release/docs 下；XeLaTeX 的 -output-directory 用相对 latex/ 的路径，
+    # 这样编译日志里不会出现本机绝对路径，也便于把整个目录搬走。
+    $buildOut = Join-Path $docsOut '.build'
+    $buildOutRel = '..\release\docs\.build'
+    if (Test-Path -LiteralPath $buildOut) {
+        Remove-Item -LiteralPath $buildOut -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $buildOut -Force | Out-Null
 
     try {
         foreach ($tex in $texFiles) {
@@ -292,7 +302,7 @@ function Invoke-Docs {
                         '-interaction=nonstopmode' `
                         '-halt-on-error' `
                         '-file-line-error' `
-                        "-output-directory=$tempOut" `
+                        "-output-directory=$buildOutRel" `
                         $tex.Name
                     if ($LASTEXITCODE -ne 0) {
                         throw "XeLaTeX 编译失败：$($tex.Name)（第 $pass 遍）"
@@ -302,19 +312,19 @@ function Invoke-Docs {
                 }
             }
 
-            $pdf = Join-Path $tempOut ($tex.BaseName + '.pdf')
+            $pdf = Join-Path $buildOut ($tex.BaseName + '.pdf')
             if (-not (Test-Path -LiteralPath $pdf)) {
-                throw "XeLaTeX 没有生成 PDF：$pdf"
+                throw "XeLaTeX 没有生成 PDF：$($tex.BaseName).pdf"
             }
             Copy-Item -LiteralPath $pdf -Destination (Join-Path $docsOut ($tex.BaseName + '.pdf')) -Force
-            Write-Host "    -> $(Join-Path $docsOut ($tex.BaseName + '.pdf'))" -ForegroundColor DarkGray
+            Write-Host "    -> release\docs\$($tex.BaseName).pdf" -ForegroundColor DarkGray
         }
     } finally {
-        Remove-Item -LiteralPath $tempOut -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $buildOut -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     Write-Host ''
-    Write-Host "文档已输出到 $docsOut" -ForegroundColor Green
+    Write-Host '文档已输出到 release\docs' -ForegroundColor Green
 }
 
 function Invoke-Clean {
@@ -411,7 +421,7 @@ function Read-KeyboardMenu {
         Clear-Host
         Write-Host ''
         Write-Host '  Lyra 构建脚本' -ForegroundColor Cyan
-        Write-Host "  版本 $script:Version  ·  $script:ProjectRoot" -ForegroundColor DarkGray
+        Write-Host "  版本 $script:Version  ·  $script:ProjectRootDisplay" -ForegroundColor DarkGray
         Write-Host ''
         Write-Host '  ↑/↓ 移动    Space 选择    Enter 执行    A 全选任务    N 清空    Q 退出' -ForegroundColor DarkGray
         Write-Host ''
@@ -588,7 +598,7 @@ try {
 
     $script:Timer = [System.Diagnostics.Stopwatch]::StartNew()
     Write-Section "Lyra 构建 · 版本 $script:Version"
-    Write-Host "项目根：$script:ProjectRoot"
+    Write-Host "项目根：$script:ProjectRootDisplay"
     Write-Host "执行计划：依赖=$runDeps  C++=$runNative  Electron=$runApp  Rust=$runInstaller  安装包=$runPackage  文档=$runDocs  清理=$Clean"
 
     if ($Clean) { Invoke-Clean }

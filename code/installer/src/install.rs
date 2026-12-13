@@ -22,6 +22,13 @@ use crate::win32::*;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lyra";
+/// Lyra 自己的产品状态键：记录版本、安装位置、上一版本和更新时间。
+/// 与卸载键分开，卸载键面向「应用和功能」，这里面向安装器自己的更新判断。
+pub const PRODUCT_KEY: &str = "Software\\Lyra\\Lyra";
+/// 卸载时如果产品键已空，顺手把这个父级空壳也删掉。
+pub const PRODUCT_PARENT_KEY: &str = "Software\\Lyra";
+/// 让 `Win+R`、`where Lyra.exe` 以及部分启动器能直接找到程序。
+pub const APP_PATH_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Lyra.exe";
 
 /// 安装任务对外暴露的粗粒度阶段；UI 只根据它切换页面。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,6 +276,17 @@ fn run_install(
     if install_dir_has_app(target) && is_app_locked(target) {
         return Err("Lyra 正在运行。请先退出程序，再重新安装。".into());
     }
+    // 注册表里可能记录着更高版本；静默安装也要挡住降级，避免旧安装包覆盖新文件。
+    if let Some(info) = installed_info() {
+        if info.location_exists
+            && compare_versions(&info.version, VERSION) == std::cmp::Ordering::Greater
+        {
+            return Err(format!(
+                "已安装更高版本 Lyra {}，不能降级到 {}。请先卸载，或使用更新版本的安装包。",
+                info.version, VERSION
+            ));
+        }
+    }
 
     if let Some(free) = free_space(target) {
         let required = 700u64 * 1024 * 1024;
@@ -356,8 +374,8 @@ fn run_install(
     set_progress(state, Phase::Finalizing, 88, "正在写入系统信息…");
     // 注册表/快捷方式失败不回滚程序文件：Lyra.exe 与 uninstall.exe 已经完整落盘，
     // 用户仍可手动运行；失败原因写日志，不把一次可用安装变成失败页。
-    if let Err(err) = write_uninstall_entry(target, summary.bytes) {
-        log_line(&format!("write uninstall entry failed: {err}"));
+    if let Err(err) = write_registry(target, summary.bytes) {
+        log_line(&format!("write registry entries failed: {err}"));
     }
     if options.desktop_shortcut {
         if let Some(path) = desktop_shortcut() {
@@ -545,11 +563,23 @@ fn set_reg_dword(key: HKEY, name: &str, value: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// 在「应用和功能」里登记 Lyra。
-/// `UninstallString` 必须带引号，否则路径含空格时 Windows 会从空格处截断。
-/// 只写 HKCU：卸载时同样只删 HKCU，用户不需要管理员权限。
-pub fn write_uninstall_entry(target: &Path, bytes: u64) -> Result<(), String> {
-    let sub_key = wide(UNINSTALL_KEY);
+/// 打开一个 HKCU 子键；不存在返回 `Ok(None)`，权限/格式错误才返回 `Err`。
+fn open_reg_key(path: &str) -> Result<Option<HKEY>, String> {
+    let sub_key = wide(path);
+    let mut key: HKEY = 0;
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub_key.as_ptr(), 0, KEY_READ, &mut key) };
+    if rc == ERROR_FILE_NOT_FOUND {
+        Ok(None)
+    } else if rc != 0 {
+        Err(format!("RegOpenKeyExW({path}) = {rc}"))
+    } else {
+        Ok(Some(key))
+    }
+}
+
+/// 创建/打开一个 HKCU 子键。调用方负责 `RegCloseKey`。
+fn create_reg_key(path: &str) -> Result<HKEY, String> {
+    let sub_key = wide(path);
     let mut key: HKEY = 0;
     let rc = unsafe {
         RegCreateKeyExW(
@@ -565,44 +595,405 @@ pub fn write_uninstall_entry(target: &Path, bytes: u64) -> Result<(), String> {
         )
     };
     if rc != 0 {
-        return Err(format!("无法创建卸载登记项：{rc}"));
+        Err(format!("RegCreateKeyExW({path}) = {rc}"))
+    } else {
+        Ok(key)
+    }
+}
+
+/// 读取 REG_SZ / REG_EXPAND_SZ。先问长度再分配缓冲区，路径长度不受固定数组限制。
+fn query_reg_string(key: HKEY, name: &str) -> Result<Option<String>, String> {
+    let value_name = wide(name);
+    let mut kind = 0u32;
+    let mut bytes = 0u32;
+    let rc = unsafe {
+        RegQueryValueExW(
+            key,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut bytes,
+        )
+    };
+    if rc == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if rc != 0 {
+        return Err(format!("RegQueryValueExW({name}) = {rc}"));
+    }
+    if bytes == 0 {
+        return Ok(Some(String::new()));
+    }
+    if kind != REG_SZ && kind != REG_EXPAND_SZ {
+        return Ok(None);
     }
 
+    // 多留 2 字节，容忍某些旧安装器写入了没有结尾 NUL 的值。
+    let mut buffer = vec![0u8; bytes as usize + 2];
+    let mut actual = bytes;
+    let rc = unsafe {
+        RegQueryValueExW(
+            key,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buffer.as_mut_ptr(),
+            &mut actual,
+        )
+    };
+    if rc != 0 {
+        return Err(format!("RegQueryValueExW({name}) = {rc}"));
+    }
+
+    let units: Vec<u16> = buffer[..actual as usize]
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    Ok(Some(
+        String::from_utf16_lossy(&units)
+            .trim_end_matches('\0')
+            .to_string(),
+    ))
+}
+
+fn query_reg_dword(key: HKEY, name: &str) -> Result<Option<u32>, String> {
+    let value_name = wide(name);
+    let mut kind = 0u32;
+    let mut value = 0u32;
+    let mut bytes = 4u32;
+    let rc = unsafe {
+        RegQueryValueExW(
+            key,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            &mut value as *mut u32 as *mut u8,
+            &mut bytes,
+        )
+    };
+    if rc == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if rc != 0 {
+        return Err(format!("RegQueryValueExW({name}) = {rc}"));
+    }
+    if kind != REG_DWORD || bytes != 4 {
+        return Ok(None);
+    }
+    Ok(Some(value))
+}
+
+fn read_reg_string(path: &str, name: &str) -> Result<Option<String>, String> {
+    match open_reg_key(path)? {
+        Some(key) => {
+            let result = query_reg_string(key, name);
+            unsafe {
+                RegCloseKey(key);
+            }
+            result
+        }
+        None => Ok(None),
+    }
+}
+
+fn read_reg_dword(path: &str, name: &str) -> Result<Option<u32>, String> {
+    match open_reg_key(path)? {
+        Some(key) => {
+            let result = query_reg_dword(key, name);
+            unsafe {
+                RegCloseKey(key);
+            }
+            result
+        }
+        None => Ok(None),
+    }
+}
+
+/// 注册表里记录的已安装版本。安装器用它判断「全新安装 / 升级 / 修复 / 降级」，
+/// 不依赖文件时间或安装包文件名。
+#[derive(Clone, Debug)]
+pub struct InstalledInfo {
+    pub version: String,
+    pub location: PathBuf,
+    /// 注册表可能残留，但程序目录已经被手动删除；这种情况按全新安装处理。
+    pub location_exists: bool,
+}
+
+/// 读取当前用户的 Lyra 安装信息。
+///
+/// 优先读产品键 `HKCU\Software\Lyra\Lyra`（新版本写入，字段更完整），
+/// 再回退到「应用和功能」的卸载键，保证能识别旧版本安装。
+pub fn installed_info() -> Option<InstalledInfo> {
+    let mut version = read_reg_string(PRODUCT_KEY, "Version").ok().flatten();
+    let mut location = read_reg_string(PRODUCT_KEY, "InstallLocation")
+        .ok()
+        .flatten();
+
+    if version.is_none() || location.is_none() {
+        if let Some(value) = read_reg_string(UNINSTALL_KEY, "DisplayVersion")
+            .ok()
+            .flatten()
+        {
+            version = Some(value);
+        }
+        if let Some(value) = read_reg_string(UNINSTALL_KEY, "InstallLocation")
+            .ok()
+            .flatten()
+        {
+            location = Some(value);
+        }
+    }
+
+    let version = version?.trim().to_string();
+    if version.is_empty() {
+        return None;
+    }
+    let location = location
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_install_dir);
+    let location_exists = location.join("Lyra.exe").is_file();
+    Some(InstalledInfo {
+        version,
+        location,
+        location_exists,
+    })
+}
+
+/// 把 `1.2.0` 这类版本拆成可比较的数字段；解析失败时退回字符串比较。
+fn version_parts(value: &str) -> Option<[u64; 4]> {
+    let trimmed = value.trim().trim_start_matches(['v', 'V']);
+    let mut parts = [0u64; 4];
+    let mut count = 0usize;
+    for (index, part) in trimmed.split('.').take(4).enumerate() {
+        let digits: String = part.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            break;
+        }
+        parts[index] = digits.parse().ok()?;
+        count += 1;
+    }
+    if count == 0 {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
+/// 比较两个版本号。只关心数字段，忽略 `v` 前缀和 `-beta` 之类的后缀。
+pub fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    match (version_parts(left), version_parts(right)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => left.cmp(right),
+    }
+}
+
+/// 从任意日期字符串里提取 `YYYYMMDD`；失败返回 None。
+fn date_compact(value: &str) -> Option<String> {
+    let digits: String = value.chars().filter(|ch| ch.is_ascii_digit()).collect();
+    (digits.len() >= 8).then(|| digits[..8].to_string())
+}
+
+/// 从 `YYYYMMDD` 或 `YYYY-MM-DD ...` 提取 `YYYY-MM-DD`。
+fn date_iso(value: &str) -> Option<String> {
+    let digits = date_compact(value)?;
+    Some(format!(
+        "{}-{}-{}",
+        &digits[..4],
+        &digits[4..6],
+        &digits[6..8]
+    ))
+}
+
+/// 取本地时间，返回 (日期, 紧凑日期, 完整时间)。
+fn local_now() -> (String, String, String) {
+    let mut time = SYSTEMTIME::default();
+    unsafe {
+        GetLocalTime(&mut time);
+    }
+    let iso = format!("{:04}-{:02}-{:02}", time.year, time.month, time.day);
+    let compact = format!("{:04}{:02}{:02}", time.year, time.month, time.day);
+    let full = format!(
+        "{iso} {:02}:{:02}:{:02}",
+        time.hour, time.minute, time.second
+    );
+    (iso, compact, full)
+}
+
+/// 写入安装/更新所需的全部注册表信息。
+///
+/// 这是安装器的「更新语义」入口：
+/// - 先从注册表读取旧版本，决定本次是 install / update / repair / downgrade；
+/// - 保留首次安装日期，只刷新 `LastUpdated`；
+/// - 把当前版本、安装位置、上一版本、更新次数写入产品键；
+/// - 同时维护「应用和功能」卸载项与 `App Paths`，让系统能正确识别新版本。
+pub fn write_registry(target: &Path, bytes: u64) -> Result<(), String> {
+    let previous = installed_info().filter(|info| info.location_exists);
+    let previous_version = previous
+        .as_ref()
+        .map(|info| info.version.clone())
+        .unwrap_or_default();
+    let install_kind = match previous.as_ref() {
+        None => "install",
+        Some(info) => match compare_versions(&info.version, VERSION) {
+            std::cmp::Ordering::Less => "update",
+            std::cmp::Ordering::Equal => "repair",
+            std::cmp::Ordering::Greater => "downgrade",
+        },
+    };
+
+    let old_product_date = read_reg_string(PRODUCT_KEY, "InstallDate").ok().flatten();
+    let old_uninstall_date = read_reg_string(UNINSTALL_KEY, "InstallDate").ok().flatten();
+    let (now_iso, now_compact, now_full) = local_now();
+    let install_iso = old_product_date
+        .as_deref()
+        .and_then(date_iso)
+        .or_else(|| old_uninstall_date.as_deref().and_then(date_iso))
+        .unwrap_or(now_iso);
+    let install_compact = old_uninstall_date
+        .as_deref()
+        .and_then(date_compact)
+        .or_else(|| old_product_date.as_deref().and_then(date_compact))
+        .unwrap_or(now_compact);
+    let previous_count = read_reg_dword(PRODUCT_KEY, "UpdateCount")
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    // 只有真正的跨版本升级才增加 UpdateCount；同版本覆盖是修复，不算更新。
+    let update_count = if install_kind == "update" {
+        previous_count.saturating_add(1)
+    } else if previous.is_some() {
+        previous_count
+    } else {
+        0
+    };
+    let (version_major, version_minor) = version_parts(VERSION)
+        .map(|parts| (parts[0], parts[1]))
+        .unwrap_or((0, 0));
+
+    let current_exe = std::env::current_exe()
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default();
     let exe = target.join("Lyra.exe");
     let uninstall = target.join("uninstall.exe");
-    let result = (|| {
-        set_reg_string(key, "DisplayName", "Lyra")?;
-        set_reg_string(key, "DisplayVersion", VERSION)?;
-        set_reg_string(key, "Publisher", "Lyra")?;
-        set_reg_string(key, "InstallLocation", &target.to_string_lossy())?;
-        set_reg_string(key, "DisplayIcon", &format!("{},0", exe.to_string_lossy()))?;
+
+    let uninstall_key = create_reg_key(UNINSTALL_KEY)?;
+    let uninstall_result = (|| {
+        set_reg_string(uninstall_key, "DisplayName", "Lyra")?;
+        set_reg_string(uninstall_key, "DisplayVersion", VERSION)?;
+        set_reg_string(uninstall_key, "Publisher", "Lyra")?;
+        set_reg_string(uninstall_key, "InstallLocation", &target.to_string_lossy())?;
         set_reg_string(
-            key,
+            uninstall_key,
+            "DisplayIcon",
+            &format!("{},0", exe.to_string_lossy()),
+        )?;
+        set_reg_string(
+            uninstall_key,
             "UninstallString",
             &format!("\"{}\"", uninstall.to_string_lossy()),
         )?;
-        set_reg_dword(key, "NoModify", 1)?;
-        set_reg_dword(key, "NoRepair", 1)?;
+        set_reg_string(
+            uninstall_key,
+            "QuietUninstallString",
+            &format!("\"{}\" /S", uninstall.to_string_lossy()),
+        )?;
+        set_reg_string(uninstall_key, "InstallDate", &install_compact)?;
+        set_reg_string(
+            uninstall_key,
+            "URLInfoAbout",
+            "https://github.com/yunfan007/lyra-player",
+        )?;
+        set_reg_string(
+            uninstall_key,
+            "HelpLink",
+            "https://github.com/yunfan007/lyra-player/issues",
+        )?;
+        set_reg_string(uninstall_key, "Comments", "本地优先的离线音乐库")?;
         set_reg_dword(
-            key,
+            uninstall_key,
+            "VersionMajor",
+            version_major.min(u32::MAX as u64) as u32,
+        )?;
+        set_reg_dword(
+            uninstall_key,
+            "VersionMinor",
+            version_minor.min(u32::MAX as u64) as u32,
+        )?;
+        set_reg_dword(uninstall_key, "Language", 0x0804)?;
+        set_reg_dword(uninstall_key, "NoModify", 1)?;
+        set_reg_dword(uninstall_key, "NoRepair", 1)?;
+        set_reg_dword(
+            uninstall_key,
             "EstimatedSize",
             (bytes / 1024).min(u32::MAX as u64) as u32,
         )?;
         Ok::<(), String>(())
     })();
-
     unsafe {
-        RegCloseKey(key);
+        RegCloseKey(uninstall_key);
     }
-    result
+    uninstall_result?;
+
+    let product_key = create_reg_key(PRODUCT_KEY)?;
+    let product_result = (|| {
+        set_reg_string(product_key, "Version", VERSION)?;
+        set_reg_string(product_key, "InstallLocation", &target.to_string_lossy())?;
+        set_reg_string(product_key, "PreviousVersion", &previous_version)?;
+        set_reg_string(product_key, "InstallKind", install_kind)?;
+        set_reg_string(product_key, "InstallDate", &install_iso)?;
+        set_reg_string(product_key, "LastUpdated", &now_full)?;
+        set_reg_string(product_key, "InstallerVersion", VERSION)?;
+        set_reg_string(product_key, "Installer", &current_exe)?;
+        set_reg_string(product_key, "UpdateChannel", "stable")?;
+        set_reg_string(
+            product_key,
+            "ProjectUrl",
+            "https://github.com/yunfan007/lyra-player",
+        )?;
+        set_reg_dword(product_key, "UpdateCount", update_count)?;
+        Ok::<(), String>(())
+    })();
+    unsafe {
+        RegCloseKey(product_key);
+    }
+    product_result?;
+
+    let app_path_key = create_reg_key(APP_PATH_KEY)?;
+    let app_path_result = (|| {
+        // App Paths 的默认值（空名称）就是可执行文件路径，`Path` 是工作目录。
+        set_reg_string(app_path_key, "", &exe.to_string_lossy())?;
+        set_reg_string(app_path_key, "Path", &target.to_string_lossy())?;
+        Ok::<(), String>(())
+    })();
+    unsafe {
+        RegCloseKey(app_path_key);
+    }
+    app_path_result
 }
 
-/// 删除整个卸载登记项；`RegDeleteTreeW` 会连同子键一起收走。
-pub fn delete_uninstall_entry() {
-    let sub_key = wide(UNINSTALL_KEY);
-    unsafe {
-        RegDeleteTreeW(HKEY_CURRENT_USER, sub_key.as_ptr());
+/// 删除安装器写入的全部注册表项：卸载项、产品状态、App Paths。
+/// 卸载时只动 HKCU，用户不需要管理员权限。
+pub fn delete_registry_entries() {
+    for path in [UNINSTALL_KEY, PRODUCT_KEY, APP_PATH_KEY] {
+        let sub_key = wide(path);
+        unsafe {
+            RegDeleteTreeW(HKEY_CURRENT_USER, sub_key.as_ptr());
+        }
     }
+    // 只删空父键：如果将来 `Software\Lyra` 下还有别的组件，不会误伤。
+    let parent = wide(PRODUCT_PARENT_KEY);
+    unsafe {
+        RegDeleteKeyW(HKEY_CURRENT_USER, parent.as_ptr());
+    }
+}
+
+/// 兼容旧调用名：只删卸载项，保留给早期脚本使用。
+pub fn delete_uninstall_entry() {
+    delete_registry_entries();
 }
 
 /// 清理桌面与开始菜单快捷方式；开始菜单的空文件夹也一并删除，失败忽略。

@@ -174,6 +174,8 @@ extensions/<id>/     installed Lys extensions
 
 升级安装版时直接覆盖安装即可；用户数据在 \code{\%APPDATA\%}，不会被安装器清掉。便携版升级时替换 exe，保留 \code{LyraData}。
 
+安装器会把版本语义写进当前用户注册表：\code{HKCU\textbackslash Software\textbackslash Lyra\textbackslash Lyra} 保存 \code{Version}、\code{InstallLocation}、\code{PreviousVersion}、\code{InstallKind}、\code{InstallDate}、\code{LastUpdated}、\code{UpdateCount}；\code{HKCU\textbackslash Software\textbackslash Microsoft\textbackslash Windows\textbackslash CurrentVersion\textbackslash Uninstall\textbackslash Lyra} 供“应用和功能”读取，\code{App Paths\textbackslash Lyra.exe} 供“运行”对话框定位。下次启动安装包时，它会读取这些键：低版本升级、同版本修复、高版本拒绝降级，并默认沿用原安装目录。卸载会同时清掉这三处键。
+
 回滚前先备份整个用户数据目录。数据库的 \code{user\_version} 会随版本迁移；如果新版本做过 schema 升级，旧版本不保证能直接读回。最稳的回滚方式是“旧版程序 + 旧版数据目录”一起恢复。
 
 \begin{lyrawarn}[不要在运行中覆盖]
@@ -205,8 +207,8 @@ Lyra-1.2.0-portable-x64.zip
 
 \begin{lstlisting}
 Lyra-1.2.0-Setup.exe
-  bytes    171,544,651
-  SHA-256  D8F159E3C426E66DBB29BD23AE12D3B8896EF4B6BC067629AE566752F27EF965
+  bytes    171,559,090
+  SHA-256  68EB372E425B89494BB2A7A9785AE9EFFAB2A54B27F4C79D05E70B912F3D194E
 
 Lyra-1.2.0-portable-x64.zip
   bytes    112,229,170

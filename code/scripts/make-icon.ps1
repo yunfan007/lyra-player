@@ -3,15 +3,16 @@
 # 输入：assets/icon-src/lyra-mark.png（1024 母版：深色底 + 琥珀金里拉琴）
 # 产物：assets/icon.ico（7 档）、assets/icon.png（1024 运行期图标）
 #
+# 路径纪律：先切到仓库根，之后所有项目内路径都写成相对路径。
 # 做法：大尺寸直接用母版，按 20% 圆角裁掉四角（Windows 不平滑图标的方角在白底上很扎眼）；
 # 小尺寸（<=48）先把金色琴体从深底抠出来，再重新排到按尺寸重绘的圆角底板上，
 # 这样 16~32px 不会糊成一整块金色，琴形和星点还能辨认。
 
 Add-Type -AssemblyName System.Drawing
 
-$root = Split-Path -Parent $PSScriptRoot
-$repoRoot = Split-Path -Parent $root
-$buildDir = Join-Path $repoRoot 'assets'
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Set-Location -LiteralPath $repoRoot
+$buildDir = 'assets'
 $srcPath = Join-Path $buildDir 'icon-src\lyra-mark.png'
 $icoPath = Join-Path $buildDir 'icon.ico'
 $pngPath = Join-Path $buildDir 'icon.png'

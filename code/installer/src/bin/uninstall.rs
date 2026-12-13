@@ -284,7 +284,7 @@ impl App {
         let delete_data = check_state(self.checkbox);
         let data = install::data_dir();
         install::remove_shortcuts();
-        install::delete_uninstall_entry();
+        install::delete_registry_entries();
         if delete_data {
             install::safe_remove_dir(&data);
         }
@@ -588,7 +588,7 @@ fn main() {
             std::process::exit(2);
         }
         install::remove_shortcuts();
-        install::delete_uninstall_entry();
+        install::delete_registry_entries();
         let exe = std::env::current_exe().ok();
         if let Ok(entries) = fs::read_dir(&install_dir) {
             for entry in entries.flatten() {

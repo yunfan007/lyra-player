@@ -135,9 +135,14 @@ pub const VK_TAB: usize = 0x09;
 // 这样 OneDrive 重定向后的桌面/开始菜单也能正确命中。
 // ---------------------------------------------------------------------------
 pub const HKEY_CURRENT_USER: HKEY = 0x80000001u32 as i32 as HKEY;
+pub const KEY_READ: u32 = 0x20019;
 pub const KEY_WRITE: u32 = 0x20006;
 pub const REG_SZ: u32 = 1;
+pub const REG_EXPAND_SZ: u32 = 2;
 pub const REG_DWORD: u32 = 4;
+pub const ERROR_SUCCESS: i32 = 0;
+pub const ERROR_FILE_NOT_FOUND: i32 = 2;
+pub const ERROR_MORE_DATA: i32 = 234;
 
 pub const CSIDL_PROGRAMS: i32 = 0x0002;
 pub const CSIDL_DESKTOPDIRECTORY: i32 = 0x0010;
@@ -168,6 +173,21 @@ pub const ODS_FOCUS: u32 = 0x0010;
 pub struct POINT {
     pub x: i32,
     pub y: i32,
+}
+
+/// `GetLocalTime` 的返回结构；安装日期与更新时间都从这里取，
+/// 避免为了格式化日期引入 chrono 之类的时间库。
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SYSTEMTIME {
+    pub year: u16,
+    pub month: u16,
+    pub day_of_week: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
+    pub milliseconds: u16,
 }
 
 #[repr(C)]
@@ -285,9 +305,11 @@ pub struct BROWSEINFOW {
 #[link(name = "shell32")]
 #[link(name = "advapi32")]
 #[link(name = "ole32")]
+#[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
     pub fn GetLastError() -> u32;
+    pub fn GetLocalTime(time: *mut SYSTEMTIME);
 
     pub fn RegisterClassExW(class: *const WNDCLASSEXW) -> u16;
     pub fn CreateWindowExW(
@@ -470,6 +492,21 @@ unsafe extern "system" {
         result: *mut HKEY,
         disposition: *mut u32,
     ) -> i32;
+    pub fn RegOpenKeyExW(
+        key: HKEY,
+        sub_key: *const u16,
+        options: u32,
+        desired: u32,
+        result: *mut HKEY,
+    ) -> i32;
+    pub fn RegQueryValueExW(
+        key: HKEY,
+        value_name: *const u16,
+        reserved: *mut u32,
+        kind: *mut u32,
+        data: *mut u8,
+        bytes: *mut u32,
+    ) -> i32;
     pub fn RegSetValueExW(
         key: HKEY,
         value_name: *const u16,
@@ -479,6 +516,7 @@ unsafe extern "system" {
         bytes: u32,
     ) -> i32;
     pub fn RegDeleteTreeW(key: HKEY, sub_key: *const u16) -> i32;
+    pub fn RegDeleteKeyW(key: HKEY, sub_key: *const u16) -> i32;
     pub fn RegCloseKey(key: HKEY) -> i32;
 }
 

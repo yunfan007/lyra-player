@@ -115,7 +115,7 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 | 包 | 适合谁 |
 | --- | --- |
-| [`Lyra-1.2.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.2.0/Lyra-1.2.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式，卸载走系统设置。 |
+| [`Lyra-1.2.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.2.0/Lyra-1.2.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式；版本、安装位置与上一版本写入 `HKCU`，下次安装自动识别升级/修复，卸载走系统设置。 |
 | [`Lyra-1.2.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.2.0/Lyra-1.2.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
 
 两个包都**没有代码签名**。首次运行若被 SmartScreen 拦下，点“更多信息 → 仍要运行”。

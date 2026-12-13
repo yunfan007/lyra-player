@@ -149,6 +149,8 @@ cargo build --release --manifest-path installer/Cargo.toml
 
 改了源码就必须先 \code{npm run build}；只改安装器（快捷方式、安装目录、图标、文案）可以跳过 Electron build，直接重打 Rust 壳。
 
+路径纪律：脚本用 \code{\$PSScriptRoot} 定位仓库根，之后所有项目内路径都写成相对路径；不把 \code{F:\textbackslash ...} 之类的本机绝对路径写进 \code{.ps1}，也不把绝对 \code{-File} / \code{--manifest-path} / \code{-output-directory} 传给子进程。
+
 \subsection{文件命名}
 
 \begin{lstlisting}
@@ -208,6 +210,8 @@ portable:
   \item 默认目录 \code{\%LOCALAPPDATA\%\textbackslash Programs\textbackslash Lyra}；数据仍在 \code{\%APPDATA\%\textbackslash lyra}；
   \item \code{asInvoker}，按当前用户安装，不请求管理员；
   \item 桌面/开始菜单快捷方式默认勾选；卸载登记写到 \code{HKCU\textbackslash\allowbreak Software\textbackslash\allowbreak Microsoft\textbackslash\allowbreak Windows\textbackslash\allowbreak CurrentVersion\textbackslash\allowbreak Uninstall\textbackslash\allowbreak Lyra}；
+  \item 产品状态写到 \code{HKCU\textbackslash\allowbreak Software\textbackslash\allowbreak Lyra\textbackslash\allowbreak Lyra}，记录 \code{Version}、\code{InstallLocation}、\code{PreviousVersion}、\code{InstallKind}、\code{InstallDate}、\code{LastUpdated} 与 \code{UpdateCount}；\code{App Paths\textbackslash Lyra.exe} 让“运行”对话框和启动器能直接找到程序；
+  \item 安装器启动时先读上述注册表：旧版本更低记为 \code{update}，同版本记为 \code{repair}，更高版本拒绝降级；GUI 与 \code{/S} 静默安装都会默认沿用原安装目录；
   \item 升级先检查旧 \code{Lyra.exe} 是否被占用，把旧目录改名为 \code{Lyra.lyra-old-<pid>}，解压成功后删备份，失败则回滚；
   \item 解压可取消，已写入的新目录会删除，旧版本恢复；安装前要求至少 700 MB 可用空间；
   \item 卸载器默认保留曲库，勾选后才删除 \code{\%APPDATA\%\textbackslash lyra}；\newline

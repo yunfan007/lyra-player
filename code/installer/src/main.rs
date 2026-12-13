@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lyra_setup::install::{self, InstallOptions, JobState, Phase};
+use lyra_setup::install::{self, InstallOptions, InstalledInfo, JobState, Phase};
 use lyra_setup::ui::{self, Fonts, Theme};
 use lyra_setup::win32::*;
 
@@ -75,6 +75,8 @@ struct App {
     form_error: String,
     error_text: String,
     result_dir: PathBuf,
+    /// 启动时从注册表读到的旧安装信息，用于决定「升级 / 修复 / 降级」。
+    installed: Option<InstalledInfo>,
     job: Arc<Mutex<JobState>>,
     cancel: Arc<AtomicBool>,
     timer_on: bool,
@@ -82,6 +84,14 @@ struct App {
 
 impl App {
     fn new() -> Self {
+        // 注册表里有旧安装且目录仍然存在时，默认装回原位置；
+        // 这样用户双击新安装包就是「升级」，不会莫名其妙多出一份程序。
+        let installed = install::installed_info();
+        let result_dir = installed
+            .as_ref()
+            .filter(|info| info.location_exists)
+            .map(|info| info.location.clone())
+            .unwrap_or_else(install::default_install_dir);
         Self {
             hwnd: 0,
             dpi: 96,
@@ -107,10 +117,67 @@ impl App {
             open_dir: 0,
             form_error: String::new(),
             error_text: String::new(),
-            result_dir: install::default_install_dir(),
+            result_dir,
+            installed,
             job: Arc::new(Mutex::new(JobState::default())),
             cancel: Arc::new(AtomicBool::new(false)),
             timer_on: false,
+        }
+    }
+
+    /// 选择位置页顶部的一句话说明：告诉用户这次是全新安装、升级还是修复。
+    fn install_hint(&self) -> String {
+        let Some(info) = &self.installed else {
+            return "把本地音乐库放到这台电脑上。安装过程不会上传任何文件。".into();
+        };
+        if !info.location_exists {
+            return "检测到旧的安装记录，但程序目录不存在，将按全新安装处理。".into();
+        }
+        match install::compare_versions(&info.version, install::VERSION) {
+            std::cmp::Ordering::Less => format!(
+                "检测到 Lyra {}，将升级到 {}，曲库与设置保留。",
+                info.version,
+                install::VERSION
+            ),
+            std::cmp::Ordering::Equal => {
+                format!("已安装 Lyra {}，将覆盖程序文件并修复安装。", info.version)
+            }
+            std::cmp::Ordering::Greater => {
+                format!("已安装 Lyra {}，高于当前安装包，请先卸载。", info.version)
+            }
+        }
+    }
+
+    fn install_hint_color(&self) -> u32 {
+        let Some(info) = &self.installed else {
+            return self.theme.muted;
+        };
+        if info.location_exists
+            && install::compare_versions(&info.version, install::VERSION)
+                == std::cmp::Ordering::Greater
+        {
+            self.theme.error
+        } else {
+            self.theme.teal
+        }
+    }
+
+    /// 完成页的说明文字：升级和修复不说成「第一次安装」。
+    fn done_lead(&self) -> String {
+        let Some(info) = &self.installed else {
+            return "程序文件已经就位，可以开始整理你的本地音乐了。".into();
+        };
+        if !info.location_exists {
+            return "程序文件已经就位，可以开始整理你的本地音乐了。".into();
+        }
+        match install::compare_versions(&info.version, install::VERSION) {
+            std::cmp::Ordering::Less => format!(
+                "已从 {} 升级到 {}，曲库与设置保持不变。",
+                info.version,
+                install::VERSION
+            ),
+            std::cmp::Ordering::Equal => "程序文件已覆盖，安装已修复。".into(),
+            std::cmp::Ordering::Greater => "程序文件已经就位，可以开始整理你的本地音乐了。".into(),
         }
     }
 
@@ -539,16 +606,17 @@ impl App {
             t.ink,
             DT_LEFT | DT_SINGLELINE,
         );
+        let hint = self.install_hint();
         ui::text_in(
             hdc,
-            "把本地音乐库放到这台电脑上。安装过程不会上传任何文件。",
+            &hint,
             x,
             s(72),
             w,
             s(24),
             self.fonts.f13,
-            t.muted,
-            DT_LEFT | DT_SINGLELINE,
+            self.install_hint_color(),
+            DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         ui::text_in(
             hdc,
@@ -790,9 +858,10 @@ impl App {
             t.ink,
             DT_LEFT | DT_SINGLELINE,
         );
+        let lead = self.done_lead();
         ui::text_in(
             hdc,
-            "程序文件已经就位，可以开始整理你的本地音乐了。",
+            &lead,
             x + s(64),
             s(144),
             w - s(64),
@@ -963,6 +1032,20 @@ impl App {
             return;
         }
         let target = PathBuf::from(raw);
+        if let Some(info) = &self.installed {
+            if info.location_exists
+                && install::compare_versions(&info.version, install::VERSION)
+                    == std::cmp::Ordering::Greater
+            {
+                self.form_error = format!(
+                    "已安装更高版本 Lyra {}，不能降级到 {}。请先卸载旧版本。",
+                    info.version,
+                    install::VERSION
+                );
+                self.invalidate();
+                return;
+            }
+        }
         if let Err(err) = install::validate_target(&target) {
             self.form_error = err;
             self.invalidate();
@@ -1413,7 +1496,10 @@ fn main() {
  * 结果只写日志，成功 exit 0，失败 exit 1，方便脚本判断。
  */
 fn run_silent(args: &[String]) {
-    let mut target = install::default_install_dir();
+    let mut target = install::installed_info()
+        .filter(|info| info.location_exists)
+        .map(|info| info.location)
+        .unwrap_or_else(install::default_install_dir);
     for arg in args {
         let arg = arg.trim_matches('"');
         let lower = arg.to_ascii_lowercase();
