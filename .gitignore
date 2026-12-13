@@ -1,0 +1,11 @@
+node_modules/
+out/
+dist/
+source/release/
+source/native/build/
+source/installer/target/
+release/docs/
+source/docs/pdf/
+*.log
+.DS_Store
+Thumbs.db
