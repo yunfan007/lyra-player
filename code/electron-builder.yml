@@ -3,7 +3,7 @@ productName: Lyra
 copyright: Copyright © 2026 Lyra
 
 directories:
-  buildResources: build
+  buildResources: ../assets
   output: release
 
 # 主进程用 electron-vite 打包成单文件，依赖保持外置；onlyShip 必要内容，避免把 demo/文档塞进安装包。
@@ -21,11 +21,11 @@ asarUnpack:
 
 # 运行时窗口图标从 resources/icon.png 取；托盘用 16/32 两档 PNG（nativeImage 不认 ICO）
 extraResources:
-  - from: build/icon.png
+  - from: ../assets/icon.png
     to: icon.png
-  - from: build/tray-16.png
+  - from: ../assets/tray-16.png
     to: tray-16.png
-  - from: build/tray-32.png
+  - from: ../assets/tray-32.png
     to: tray-32.png
   # C++ 文件头嗅探器；Node-API 模块，不打进 asar，运行时从 resources/native 加载
   - from: native/build/Release/lyra_sniff.node
@@ -39,7 +39,7 @@ extraResources:
 npmRebuild: false
 
 win:
-  icon: build/icon.ico
+  icon: ../assets/icon.ico
   target:
     - target: portable
       arch:

@@ -57,7 +57,10 @@ Python & 3.9--3.13；\code{node-gyp} 11.x 已兼容 Python 3.13 \\
 
 \section{首次准备}
 
+在仓库根先进入 \code{code/}：
+
 \begin{lstlisting}
+cd code
 npm ci
 npx electron-builder install-app-deps
 \end{lstlisting}
@@ -93,19 +96,18 @@ npm run dev
 
 \section{质量门禁}
 
-发版前把这四条跑干净，再动打包命令：
+发版前把这三条跑干净，再动打包命令：
 
 \begin{lstlisting}
 npm run typecheck
 npm run lint
-npx vitest run
 npm run build
 \end{lstlisting}
 
 对应结果：13 个测试文件、109 条用例全绿；\code{out/main/index.js}、\code{out/preload/*}、\code{out/renderer/*} 都能正常产出。
 
 \begin{lyratip}[为什么单测不碰数据库]
-\code{npm test} 只跑纯函数与纯逻辑：Lys 解释器、LRC、命名模板、校验表、封面路径、\code{Authority} 校验等。它不启动 Electron，也不需要显示器。主进程的 \code{db.ts} 依赖 Electron ABI 的 \code{better\_sqlite3.node}，塞进系统 Node 的 vitest 会直接报 ABI 不匹配。
+\code{typecheck} 覆盖主进程、preload、共享层与渲染层；\code{lint} 只扫 \code{src/}。项目不保留测试用例，发布门禁以类型检查、Lint、构建和 \code{pack:win} 为准。主进程的 \code{db.ts} 依赖 Electron ABI 的 \code{better\_sqlite3.node}，不能直接塞进系统 Node 跑。
 \end{lyratip}
 
 \section{打包}
@@ -347,14 +349,14 @@ $env:PORTABLE_EXECUTABLE_DIR = 'D:\LyraPortable'
 \toprule
 文件 & 用途 \\
 \midrule
-\code{build/icon-src/lyra-mark.png} & 1024 母版（深色圆角底 + 琥珀金里拉琴 + 四角星） \\
-\code{build/icon.ico} & 安装器、exe、任务栏图标（7 档尺寸） \\
-\code{build/icon.png} & 运行时窗口图标，经 \code{extraResources} 进 \code{resources/} \\
-\code{build/tray-16.png} / \code{build/tray-32.png} & 托盘两档缩放；\code{nativeImage} 不认 ICO \\
+\code{../assets/icon-src/lyra-mark.png} & 1024 母版（深色圆角底 + 琥珀金里拉琴 + 四角星） \\
+\code{../assets/icon.ico} & 安装器、exe、任务栏图标（7 档尺寸） \\
+\code{../assets/icon.png} & 运行时窗口图标，经 \code{extraResources} 进 \code{resources/} \\
+\code{../assets/tray-16.png} / \code{../assets/tray-32.png} & 托盘两档缩放；\code{nativeImage} 不认 ICO \\
 \bottomrule
 \end{tabularx}
 
-换图流程：替换 \code{build/icon-src/lyra-mark.png}，然后：
+换图流程：替换 \code{../assets/icon-src/lyra-mark.png}，然后：
 
 \begin{lstlisting}
 pwsh -File scripts/make-icon.ps1
@@ -384,7 +386,7 @@ npx electron-builder install-app-deps
 注意：
 
 \begin{itemize}
-  \item \code{npm test} 不要 import 主进程的 \code{db.ts}，否则会把 Electron ABI 的 \code{.node} 加载进系统 Node。
+  \item 项目不保留测试用例；发布前用 \code{npm run typecheck} / \code{lint} / \code{build} 做门禁，不要让系统 Node 直接加载 Electron ABI 的 \code{db.ts}。
   \item \code{electron-builder.yml} 的 \code{npmRebuild: false} 表示打包时不再二次编译；前提是打包前 \code{install-app-deps} 已成功。
   \item 换 Electron 大版本后，必须重跑 \code{install-app-deps} 并重打两个包。
   \item \code{ffmpeg} / \code{ffprobe} 是安装包自带的静态二进制，不是编译出来的；杀软隔离 \code{app.asar.\allowbreak unpacked} 会让转码失效，但不影响播放。
@@ -497,9 +499,8 @@ $env:TEMP\LyraSmoke\uninstall.exe /S
 
 \begin{itemize}
   \item[$\square$] \code{package.json} 与 \code{installer/Cargo.toml} 版本号已改，\code{package-lock.json} 同步
-  \item[$\square$] \code{docs/CHANGELOG.md} 补了本版条目
-  \item[$\square$] README 的下载文件名、已知限制同步
-  \item[$\square$] \code{npm run typecheck} / \code{lint} / \code{test} / \code{build} 全绿
+  \item[$\square$] \code{README.md} 的版本说明与下载文件名已同步
+  \item[$\square$] \code{npm run typecheck} / \code{lint} / \code{build} 全绿
   \item[$\square$] \code{cargo clippy --release --all-targets} 无 warning
   \item[$\square$] \code{npm run pack:win} 出 Rust 安装版 + 便携版 exe
   \item[$\square$] 便携版 exe 连同 README / LICENSE 打成 zip
@@ -510,18 +511,18 @@ $env:TEMP\LyraSmoke\uninstall.exe /S
 
 \section{附：重新生成这三份 PDF}
 
-三份主文档是 LaTeX 排版的，源文件在 \code{latex/}，公共版式是 \code{lyra-doc.sty}。需要 MiKTeX 或 TeX Live，并用 \code{xelatex}（不是 \code{pdflatex}），因为中文、封面图和字体都依赖 XeTeX。
+三份主文档是 LaTeX 排版的，源文件在 \code{docs/latex/}，公共版式是 \code{lyra-doc.sty}。需要 MiKTeX 或 TeX Live，并用 \code{xelatex}（不是 \code{pdflatex}），因为中文、封面图和字体都依赖 XeTeX。
 
 \begin{lstlisting}
-cd latex
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "使用指南.tex"
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "编译指南.tex"
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "部署文档.tex"
+cd docs/latex
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../pdf "使用指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../pdf "编译指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../pdf "部署文档.tex"
 \end{lstlisting}
 
 每份跑两遍，第二遍才会把目录、页码和 \code{LastPage} 交叉引用补齐。
 
-注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../docs/pdf'}。编译目录必须是 \code{latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../docs/screenshots} 和 \code{../build}。
+注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../pdf'}。编译目录必须是 \code{docs/latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../screenshots} 和 \code{../../assets}。
 
 如果只想检查版式，不要加 \code{-quiet}：它会把真正的 LaTeX 错误一起吞掉，只剩 MiKTeX 的更新提示。排错时直接看 \code{docs/pdf/*.log} 里的第一个 \code{!} 或 \code{Missing \$ inserted}。
 

@@ -1,7 +1,7 @@
 # Lyra 图标生成器
 # 用法：pwsh -File scripts/make-icon.ps1
-# 输入：build/icon-src/lyra-mark.png（1024 母版：深色底 + 琥珀金里拉琴）
-# 产物：build/icon.ico（7 档）、build/icon.png（1024 运行期图标）
+# 输入：assets/icon-src/lyra-mark.png（1024 母版：深色底 + 琥珀金里拉琴）
+# 产物：assets/icon.ico（7 档）、assets/icon.png（1024 运行期图标）
 #
 # 做法：大尺寸直接用母版，按 20% 圆角裁掉四角（Windows 不平滑图标的方角在白底上很扎眼）；
 # 小尺寸（<=48）先把金色琴体从深底抠出来，再重新排到按尺寸重绘的圆角底板上，
@@ -10,7 +10,8 @@
 Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path -Parent $PSScriptRoot
-$buildDir = Join-Path $root 'build'
+$repoRoot = Split-Path -Parent $root
+$buildDir = Join-Path $repoRoot 'assets'
 $srcPath = Join-Path $buildDir 'icon-src\lyra-mark.png'
 $icoPath = Join-Path $buildDir 'icon.ico'
 $pngPath = Join-Path $buildDir 'icon.png'
@@ -209,4 +210,4 @@ $script:artSource.Dispose()
 if ($script:glyph) { $script:glyph.Dispose() }
 "icon.ico  $icoBytes B"
 "icon.png  $((Get-Item $pngPath).Length) B"
-"tray png  16/32 已写入 build/"
+"tray png  16/32 已写入 assets/"
