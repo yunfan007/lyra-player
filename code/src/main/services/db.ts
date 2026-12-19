@@ -13,8 +13,8 @@ import { dirname } from 'node:path'
 let instance: Database.Database | null = null
 
 // 结构版本写在 SQLite 的 user_version 里，不额外建版本表。
-// 升到 3 时要同时补 migrate() 的分支，不要只改这个常量。
-const SCHEMA_VERSION = 2
+// 升到 4 时要同时补 migrate() 的分支，不要只改这个常量。
+const SCHEMA_VERSION = 3
 
 /**
  * 全量建表脚本，使用 IF NOT EXISTS，因此可重复执行。
@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS tracks (
   cover_hash    TEXT,
   poster_hash   TEXT,
   lyrics_path   TEXT,
+  decoded_path  TEXT,
+  decoder_id    TEXT NOT NULL DEFAULT '',
+  decoder_name  TEXT NOT NULL DEFAULT '',
   play_count    INTEGER NOT NULL DEFAULT 0,
   last_played_at INTEGER,
   rating        INTEGER NOT NULL DEFAULT 0,
@@ -171,6 +174,9 @@ function migrate(db: Database.Database): void {
     'height INTEGER',
     'poster_hash TEXT',
     'lyrics_path TEXT',
+    'decoded_path TEXT',
+    "decoder_id TEXT NOT NULL DEFAULT ''",
+    "decoder_name TEXT NOT NULL DEFAULT ''",
     'play_count INTEGER NOT NULL DEFAULT 0',
     'last_played_at INTEGER',
     'rating INTEGER NOT NULL DEFAULT 0',

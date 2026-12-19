@@ -6,6 +6,7 @@ import type { TrackInput } from './library'
 import { saveCoverBuffer } from './covers'
 import { extractPoster, extractEmbeddedCover, probeAudioMeta, probeVideoMeta } from './ffmpeg'
 import type { AudioProbe } from './ffmpeg'
+import type { ResolverMeta } from './format-resolvers'
 
 const TRACK_PREFIX = /^(\d{1,3})[\s._-]+(.+)$/
 
@@ -146,18 +147,62 @@ async function applyAudioProbe(probe: AudioProbe, filePath: string, base: TrackI
 }
 
 /**
+ * 由扩展类型解析器解码出来的曲目附加信息。
+ * `originalPath` 决定标题兜底与同名歌词的位置；`metaHint` 只在官方解析器读不到对应字段时补位。
+ */
+export interface TrackSourceOptions {
+  originalPath?: string
+  size?: number
+  mtime?: number
+  decodedPath?: string | null
+  decoderId?: string
+  decoderName?: string
+  metaHint?: ResolverMeta
+}
+
+/**
+ * 解析器给的元数据兜底：官方解析器读出来了就以官方为准；
+ * 读不出来（等于文件名/目录名兜底）时才用扩展给的值。
+ */
+function applyMetaHints(
+  base: TrackInput,
+  hints: ResolverMeta | undefined,
+  guess: FilenameGuess,
+  originalPath: string
+): void {
+  if (!hints) return
+  if (hints.title && base.title === guess.title) base.title = hints.title
+  if (hints.artist && base.artist === guess.artist) base.artist = hints.artist
+  const guessAlbum = guessAlbumFromPath(originalPath)
+  if (hints.album && (base.album === guessAlbum || !base.album)) base.album = hints.album
+  if (hints.albumArtist && (base.albumArtist === base.artist || !base.albumArtist)) base.albumArtist = hints.albumArtist
+  if (hints.trackNo && base.trackNo === null) base.trackNo = hints.trackNo
+  if (hints.discNo && base.discNo === null) base.discNo = hints.discNo
+  if (hints.year && base.year === null) base.year = hints.year
+  if (hints.genre && !base.genre) base.genre = hints.genre
+}
+
+/**
  * 组装一条待入库曲目。
  *
  * 音频主路径用进程内的 music-metadata，避免每首歌 spawn 一个 ffprobe；
  * 只有它抛错或连时长都读不出来时，才用 ffprobe 兜底。
  * 视频用 ffprobe 读分辨率/编码，并用 ffmpeg 抽第 3 秒一帧当封面。
  * 本函数不写 tracks 表，只返回 TrackInput；入库由 scanner 批量完成。
+ *
+ * 当文件由扩展解析器解码时，`filePath` 指向解码缓存，`options.originalPath`
+ * 指向用户原始文件：文件名兜底与同名歌词都按原始文件来算，曲库也以原始路径为唯一键。
  */
-export async function buildTrackInput(filePath: string, kind: 'audio' | 'video'): Promise<TrackInput> {
-  const stat = await fsp.stat(filePath)
-  const guess = parseFromFilename(filePath)
+export async function buildTrackInput(
+  filePath: string,
+  kind: 'audio' | 'video',
+  options: TrackSourceOptions = {}
+): Promise<TrackInput> {
+  const originalPath = options.originalPath ?? filePath
+  const stat = options.size !== undefined && options.mtime !== undefined ? null : await fsp.stat(originalPath)
+  const guess = parseFromFilename(originalPath)
   const base: TrackInput = {
-    path: filePath,
+    path: originalPath,
     kind,
     title: guess.title,
     artist: guess.artist,
@@ -174,11 +219,14 @@ export async function buildTrackInput(filePath: string, kind: 'audio' | 'video')
     codec: extname(filePath).replace('.', '').toUpperCase(),
     width: null,
     height: null,
-    size: stat.size,
-    mtime: Math.round(stat.mtimeMs),
+    size: options.size ?? stat?.size ?? 0,
+    mtime: options.mtime ?? Math.round(stat?.mtimeMs ?? 0),
     coverHash: null,
     posterHash: null,
-    lyricsPath: findSidecarLyrics(filePath)
+    lyricsPath: findSidecarLyrics(originalPath),
+    decodedPath: options.decodedPath ?? null,
+    decoderId: options.decoderId ?? '',
+    decoderName: options.decoderName ?? ''
   }
 
   if (kind === 'video') {
@@ -191,6 +239,7 @@ export async function buildTrackInput(filePath: string, kind: 'audio' | 'video')
       base.bitrate = probe.bitrate
     }
     base.posterHash = await extractVideoPoster(filePath)
+    applyMetaHints(base, options.metaHint, guess, originalPath)
     return base
   }
 
@@ -213,6 +262,7 @@ export async function buildTrackInput(filePath: string, kind: 'audio' | 'video')
     }
   }
 
+  applyMetaHints(base, options.metaHint, guess, originalPath)
   return base
 }
 

@@ -1,0 +1,214 @@
+// ============================================================================
+// Lyra 示例扩展：NCM 解码器
+// ----------------------------------------------------------------------------
+// 这个扩展演示「文件类型解析器」：
+//   1. 用 lyra.formats.register 登记 .ncm 后缀与 CTENFDAM 魔数；
+//   2. 扫描到 NCM 文件时，Lys 解析器把加密容器解成普通 MP3 / FLAC 写进
+//      session.write，并把输出扩展名与元数据兜底作为返回值交给宿主；
+//   3. 宿主再把解码缓存交给官方解析器（music-metadata / ffprobe / 封面 / 播放 / 转码）。
+//
+// 需要权限：format:provide（在 manifest.json 里声明，由用户在启用时授权）。
+// 依赖的字节工具全部是宿主原生实现：lyra.bytes.*，单次调用累计上限 512 MB。
+// ============================================================================
+
+// NCM 的两把固定 AES-128 密钥（社区逆向结论，ECB 模式、PKCS#7 填充）
+let CORE_KEY = "hzHRAmso5kInbaxW"
+let META_KEY = "#14ljk_!\\]&0U<'("
+// 单个 NCM 中密钥段理论上不会超过这个长度，超过一律当作损坏文件
+let MAX_KEY_BYTES = 4096
+// 音频分块解密：每块 4 MB（256 的整数倍，保证 256 字节周期的掩码跨块连续）
+let CHUNK = 4194304
+
+/** 读 4 字节小端无符号整数 */
+fn u32le(four, offset) {
+  let b0 = lyra.bytes.byte(four, offset)
+  let b1 = lyra.bytes.byte(four, offset + 1)
+  let b2 = lyra.bytes.byte(four, offset + 2)
+  let b3 = lyra.bytes.byte(four, offset + 3)
+  return b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+}
+
+/**
+ * 由 RC4 密钥生成 256 字节的解密掩码。
+ * NCM 的音频流不是标准 RC4 PRGA，而是用改过的 KSA 建表后，按位置 i 查固定的 256 字节掩码：
+ *   j = (i + 1) % 256
+ *   mask[i] = box[(box[j] + box[(box[j] + j) % 256]) % 256]
+ */
+fn buildMask(key) {
+  let box = range(0, 256, 1)
+  let keyLen = len(key)
+  if (keyLen <= 0) {
+    lyra.fail("NCM 的 RC4 密钥为空")
+  }
+  let last = 0
+  let off = 0
+  let i = 0
+  while (i < 256) {
+    let k = lyra.bytes.byte(key, off)
+    let c = (box[i] + last + k) % 256
+    let tmp = box[i]
+    set box[i] = box[c]
+    set box[c] = tmp
+    set last = c
+    set off = off + 1
+    if (off >= keyLen) {
+      set off = 0
+    }
+    set i = i + 1
+  }
+
+  let maskList = []
+  let n = 0
+  while (n < 256) {
+    let j = (n + 1) % 256
+    let a = box[j]
+    let b = box[(a + j) % 256]
+    let v = box[(a + b) % 256]
+    push(maskList, v)
+    set n = n + 1
+  }
+  return lyra.bytes.fromList(maskList)
+}
+
+/** 看解密后头几个字节判断真实音频格式：fLaC → flac，ID3 / 帧同步 → mp3 */
+fn detectExtension(head, meta) {
+  let b0 = lyra.bytes.byte(head, 0)
+  let b1 = lyra.bytes.byte(head, 1)
+  let b2 = lyra.bytes.byte(head, 2)
+  let b3 = lyra.bytes.byte(head, 3)
+  if (b0 == 102 && b1 == 76 && b2 == 97 && b3 == 67) {
+    return "flac"
+  }
+  if (b0 == 73 && b1 == 68 && b2 == 51) {
+    return "mp3"
+  }
+  if (b0 == 255 && b1 >= 224) {
+    return "mp3"
+  }
+  if (meta != null && type(meta) == "映射" && has(meta, "format") && type(meta.format) == "字符串") {
+    let fmt = lower(meta.format)
+    if (fmt == "flac" || fmt == "mp3") {
+      return fmt
+    }
+  }
+  return "mp3"
+}
+
+/** 从 NCM 内嵌元数据里提取 Lyra 支持的兜底字段（标题 / 艺术家 / 专辑） */
+fn extractHints(meta) {
+  let hints = {}
+  if (meta == null || type(meta) != "映射") {
+    return hints
+  }
+  if (has(meta, "musicName") && type(meta.musicName) == "字符串" && trim(meta.musicName) != "") {
+    set hints.title = meta.musicName
+  }
+  if (has(meta, "album") && type(meta.album) == "字符串" && trim(meta.album) != "") {
+    set hints.album = meta.album
+  }
+  // artist 通常是 [[名字, id], ...]，也兼容字符串列表或单个字符串
+  if (has(meta, "artist")) {
+    let raw = meta.artist
+    if (type(raw) == "列表" && len(raw) > 0) {
+      let names = []
+      for entry in raw {
+        if (type(entry) == "列表" && len(entry) > 0 && type(entry[0]) == "字符串") {
+          push(names, entry[0])
+        } else if (type(entry) == "字符串") {
+          push(names, entry)
+        }
+      }
+      if (len(names) > 0) {
+        set hints.artist = join(names, " / ")
+      }
+    } else if (type(raw) == "字符串" && trim(raw) != "") {
+      set hints.artist = raw
+    }
+  }
+  return hints
+}
+
+fn resolve(s) {
+  if (s.size < 40) {
+    lyra.fail("NCM 文件过短（不足 40 字节）")
+  }
+  if (s.read(0, 8) != "CTENFDAM") {
+    lyra.fail("不是 NCM 文件：缺少 CTENFDAM 文件头")
+  }
+
+  // ---- 1. 密钥段：长度 + 逐字节 XOR 0x64 + AES-128-ECB 解密 + 去掉 17 字节前缀 ----
+  let keyLen = u32le(s.read(10, 4), 0)
+  if (keyLen <= 0 || keyLen > MAX_KEY_BYTES || 14 + keyLen + 4 > s.size) {
+    lyra.fail("NCM 密钥段长度异常")
+  }
+  let keyEnc = lyra.bytes.xor(s.read(14, keyLen), lyra.bytes.char(100))
+  let keyPlain = lyra.bytes.aesEcbDecrypt(keyEnc, CORE_KEY, true)
+  if (len(keyPlain) <= 17) {
+    lyra.fail("NCM 密钥解密结果异常")
+  }
+  let rc4Key = lyra.bytes.slice(keyPlain, 17, len(keyPlain))
+
+  // ---- 2. 元数据段：XOR 0x63 → 去前缀 → Base64 → AES 解密 → 去 music: → JSON ----
+  let pos = 14 + keyLen
+  let metaLen = u32le(s.read(pos, 4), 0)
+  set pos = pos + 4
+  let meta = null
+  if (metaLen > 0) {
+    if (metaLen > 1048576 || pos + metaLen + 13 > s.size) {
+      lyra.fail("NCM 元数据段长度异常")
+    }
+    let metaText = lyra.bytes.xor(s.read(pos, metaLen), lyra.bytes.char(99))
+    let prefix = "163 key(Don't modify):"
+    if (len(metaText) > 22 && lyra.bytes.slice(metaText, 0, 22) == prefix) {
+      let b64 = lyra.bytes.slice(metaText, 22, len(metaText))
+      let enc = lyra.bytes.base64Decode(b64)
+      let plain = lyra.bytes.aesEcbDecrypt(enc, META_KEY, true)
+      if (len(plain) > 6) {
+        let jsonText = lyra.bytes.utf8Decode(lyra.bytes.slice(plain, 6, len(plain)))
+        set meta = lyra.json.parse(jsonText)
+      }
+    }
+  }
+  set pos = pos + metaLen
+
+  // ---- 3. 跳过 4 字节 CRC + 5 字节空隙，再按「4 字节长度 + 封面数据」跳过封面 ----
+  if (pos + 13 > s.size) {
+    lyra.fail("NCM 封面段被截断")
+  }
+  set pos = pos + 9
+  let coverLen = u32le(s.read(pos, 4), 0)
+  set pos = pos + 4
+  if (pos + coverLen >= s.size) {
+    lyra.fail("NCM 封面长度异常或缺少音频数据")
+  }
+  let audioOffset = pos + coverLen
+
+  // ---- 4. 音频段：256 字节周期掩码循环 XOR，分块读写避免单次超过 64 MB 上限 ----
+  let mask = buildMask(rc4Key)
+  let total = s.size - audioOffset
+  let firstLen = min(65536, total)
+  let first = lyra.bytes.xor(s.read(audioOffset, firstLen), mask)
+  let outExt = detectExtension(first, meta)
+  // 写出的音频格式必须是宿主认识的音视频后缀，否则 return 时会被宿主拒绝
+  s.write(first)
+
+  let readPos = audioOffset + firstLen
+  while (readPos < s.size) {
+    let n = min(CHUNK, s.size - readPos)
+    s.write(lyra.bytes.xor(s.read(readPos, n), mask))
+    set readPos = readPos + n
+  }
+
+  // ---- 5. 返回值：输出扩展名 + 元数据兜底（官方解析器没读出的字段才用这里） ----
+  let hints = extractHints(meta)
+  return { extension: outExt, meta: hints }
+}
+
+lyra.formats.register({
+  id: "ncm",
+  name: "NCM 解码器",
+  extensions: ["ncm"],
+  magic: "CTENFDAM",
+  priority: 10,
+  resolve: resolve
+})

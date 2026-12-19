@@ -1,9 +1,10 @@
+﻿#pragma code_page(65001)
 1 ICON "app.ico"
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION 1,2,0,0
-PRODUCTVERSION 1,2,0,0
+FILEVERSION 1,3,0,0
+PRODUCTVERSION 1,3,0,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -11,13 +12,14 @@ BEGIN
   BEGIN
     BLOCK "080404b0"
     BEGIN
-      VALUE "CompanyName", "Lyra"
-      VALUE "FileDescription", "Lyra Installer"
-      VALUE "FileVersion", "1.2.0"
+      VALUE "CompanyName", "Dfrisc 俱乐部科技工作团"
+      VALUE "FileDescription", "Lyra 安装程序"
+      VALUE "FileVersion", "1.3.0"
       VALUE "InternalName", "lyra-setup"
-      VALUE "OriginalFilename", "Lyra-1.2.0-Setup.exe"
+      VALUE "LegalCopyright", "Copyright © 2026 Dfrisc 俱乐部科技工作团"
+      VALUE "OriginalFilename", "Lyra-1.3.0-Setup.exe"
       VALUE "ProductName", "Lyra"
-      VALUE "ProductVersion", "1.2.0"
+      VALUE "ProductVersion", "1.3.0"
     END
   END
   BLOCK "VarFileInfo"

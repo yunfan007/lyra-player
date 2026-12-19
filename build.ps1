@@ -27,7 +27,7 @@
     构建安装版与便携版；自动补齐依赖、C++、Electron 和 Rust 安装器。
 
 .PARAMETER Docs
-    用 XeLaTeX 编译 latex/ 下的三份文档，输出到 release/docs。
+    用 XeLaTeX 编译 latex/ 下的全部文档（.tex），输出到 release/docs。
 
 .PARAMETER Clean
     构建前清理 code/node_modules、out、release、native/build、installer/target。

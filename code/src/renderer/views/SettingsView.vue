@@ -38,6 +38,20 @@ const active = ref<string>('appearance')
 const info = ref<Awaited<ReturnType<typeof window.lyra.app.info>> | null>(null)
 const expanded = ref<string>('')
 
+/** 权限的短标签：设置页空间有限，悬停 title 给完整说明 */
+const PERMISSION_LABELS: Record<string, string> = {
+  'library:read': '曲库读取',
+  'player:control': '播放控制',
+  'player:events': '播放事件',
+  'ui:command': '菜单命令',
+  theme: '主题',
+  'lyrics:provide': '歌词提供',
+  'format:provide': '类型解析'
+}
+function permissionLabel(permission: string): string {
+  return PERMISSION_LABELS[permission] ?? permission
+}
+
 const shortcuts = [
   ['空格', '播放 / 暂停'],
   ['Ctrl + O', '添加音乐文件夹'],
@@ -51,6 +65,30 @@ const shortcuts = [
   ['Ctrl + Alt + L', '锁定桌面歌词，鼠标穿透（全局）'],
   ['← / →', '快退 / 快进 5 秒'],
   ['Esc', '关闭菜单 / 退出剧场模式']
+]
+
+/**
+ * 关于页「开发单位」信息。
+ * 依据《Dfrisc俱乐部基本纲要》第九百四十八条（团体作品应署明团体名称）
+ * 与第九百五十条（开放公布应注明开放条款与署名）：Lyra 以单位名义署名，不列个人或开发组。
+ */
+const DEV_TEAM: [string, string][] = [
+  ['开发单位', 'Dfrisc 俱乐部科技工作团'],
+  ['项目主页', 'github.com/yunfan007/lyra-player'],
+  ['问题反馈', 'github.com/yunfan007/lyra-player/issues'],
+  ['许可协议', 'Dfrisc 开放内容协议（DOCA）1.0'],
+  ['版权声明', '© 2026 Dfrisc 俱乐部科技工作团 · 依 DOCA v1.0 授权使用']
+]
+
+/** 关于页「致谢」：运行 Lyra 所依赖的主要开源组件与工具，按用途归类 */
+const THANKS: [string, string][] = [
+  ['Electron · Chromium · Node.js', '桌面运行时'],
+  ['Vue 3 · TypeScript · Vite', '渲染层界面与构建'],
+  ['better-sqlite3', '本地曲库与设置存储'],
+  ['music-metadata', '音频标签解析'],
+  ['FFmpeg · ffprobe', '转码、媒体探测与解析兜底'],
+  ['Rust', '原生安装器与卸载器'],
+  ['zod', '清单与数据校验']
 ]
 
 async function update(patch: Partial<AppSettings>): Promise<void> {
@@ -381,7 +419,7 @@ onMounted(async () => {
 
             <h3 class="section-title" style="font-size: 14px">不支持的文件（{{ library.unsupported.length }}）</h3>
             <p class="section-desc" style="margin-bottom: 8px">
-              加密或受保护容器一律不解密、不转码；不支持的视频容器只登记、不进曲库。清单只保留最近 500 条。
+              扫描时先按扩展名、再按文件头魔数匹配扩展注册的类型解析器：命中就先交给扩展解码，结果再送入官方解析器链路。没有解析器的加密容器仍拒绝；不支持直放的视频容器只登记、不进曲库。清单只保留最近 500 条。
             </p>
             <table class="data-table mb-4">
               <thead>
@@ -399,11 +437,13 @@ onMounted(async () => {
                       {{
                         item.reason === 'encrypted'
                           ? '加密格式'
-                          : item.reason === 'container'
-                            ? '容器不支持'
-                            : item.reason === 'unreadable'
-                              ? '不可读'
-                              : '未知'
+                          : item.reason === 'decode-failed'
+                            ? '解码失败'
+                            : item.reason === 'container'
+                              ? '容器不支持'
+                              : item.reason === 'unreadable'
+                                ? '不可读'
+                                : '未知'
                       }}
                     </span>
                   </td>
@@ -499,8 +539,8 @@ onMounted(async () => {
             </div>
 
             <p class="section-desc mt-4">
-              加密格式政策：ncm / qmc0-3 / qmcflac / mflac / mgg / kgm / kwm / tm 等一律拒绝，返回"Lyra
-              不解密加密格式，请使用未加密的原始文件"。
+              加密格式政策：ncm / qmc0-3 / qmcflac / mflac / mgg / kgm / kwm / tm
+              等默认拒绝；如果扩展注册了对应类型的解析器，则先由扩展解码成普通音视频，再交给官方解析器与转码链路。
             </p>
           </template>
 
@@ -508,6 +548,10 @@ onMounted(async () => {
             <h2 class="section-title">扩展</h2>
             <p class="section-desc">
               扩展是 Lys 脚本：宿主自己的解释器执行，没有 JS 运行时、没有文件与网络，只能调用你授予的权限。装上默认不启用。
+            </p>
+            <p class="section-desc">
+              可扩展面：曲库搜索与收藏、播放控制、播放事件、菜单命令、配色主题、歌词提供、定时器、文件类型解析器（先解码再交给官方解析器）。
+              写扩展请看仓库 <code>latex/扩展开发指南.tex</code>。
             </p>
 
             <div class="d-flex gap-2 mb-3">
@@ -535,7 +579,17 @@ onMounted(async () => {
                       </span>
                     </div>
                     <div class="ext-desc">{{ ext.description || ext.id }}</div>
-                    <div class="ext-meta">权限：{{ ext.permissions.join(', ') || '无' }}</div>
+                    <div class="ext-meta">
+                      <span v-for="p in ext.permissions" :key="p" class="me-2" :title="p">{{ permissionLabel(p) }}</span>
+                      <span v-if="!ext.permissions.length">权限：无</span>
+                    </div>
+                    <div v-if="ext.formats && ext.formats.length" class="ext-meta">
+                      类型解析：
+                      <span v-for="f in ext.formats" :key="f.id" class="me-2">
+                        {{ f.name }}（{{ f.extensions.map((e) => '.' + e).join(' ') }}）
+                      </span>
+                      · 启用后重新扫描曲库即可识别
+                    </div>
                   </div>
                   <div class="ext-actions">
                     <button class="btn-lyra btn-lyra--sm" @click="expanded = expanded === ext.id ? '' : ext.id">
@@ -555,7 +609,7 @@ onMounted(async () => {
                 </div>
               </div>
               <p v-if="!extensions.list.length" class="section-desc">
-                还没有安装扩展。要写一个，先看 docs/扩展开发指南.md。
+                还没有安装扩展。要写一个，先看仓库 <code>latex/扩展开发指南.tex</code>。
               </p>
             </div>
             <h2 class="section-title mt-4">插件主题</h2>
@@ -599,6 +653,29 @@ onMounted(async () => {
                 <tr><td style="color: var(--text-secondary)">输出设备</td><td>{{ audioSummary }}</td></tr>
                 <tr><td style="color: var(--text-secondary)">数据目录</td><td style="word-break: break-all">{{ info?.userData }}</td></tr>
                 <tr><td style="color: var(--text-secondary)">扩展目录</td><td style="word-break: break-all">{{ info?.extensionsDir }}</td></tr>
+              </tbody>
+            </table>
+
+            <h3 class="section-title" style="font-size: 14px">开发单位</h3>
+            <table class="data-table mb-4">
+              <tbody>
+                <tr v-for="item in DEV_TEAM" :key="item[0]">
+                  <td style="width: 140px; color: var(--text-secondary)">{{ item[0] }}</td>
+                  <td style="word-break: break-all">{{ item[1] }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="section-desc">
+              本作品依《Dfrisc Open Content Agreement》（DOCA v1.0）授权使用；作者署名权予以保留。
+            </p>
+
+            <h3 class="section-title" style="font-size: 14px">致谢</h3>
+            <table class="data-table mb-4">
+              <tbody>
+                <tr v-for="item in THANKS" :key="item[0]">
+                  <td style="width: 200px; color: var(--text-secondary)">{{ item[0] }}</td>
+                  <td>{{ item[1] }}</td>
+                </tr>
               </tbody>
             </table>
 

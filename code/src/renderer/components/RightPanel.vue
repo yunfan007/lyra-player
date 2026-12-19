@@ -112,6 +112,10 @@ function queueMenu(event: MouseEvent, trackId: number, index: number): void {
           <table class="data-table mt-4" style="font-size: 12px">
             <tbody>
               <tr><td style="color: var(--text-secondary); width: 84px">格式</td><td>{{ player.current.codec || '—' }}</td></tr>
+              <tr v-if="player.current.decoderName">
+                <td style="color: var(--text-secondary)">解码</td>
+                <td>{{ player.current.decoderName }}</td>
+              </tr>
               <tr><td style="color: var(--text-secondary)">时长</td><td>{{ formatDuration(player.current.durationMs) }}</td></tr>
               <tr><td style="color: var(--text-secondary)">采样率</td><td>{{ player.current.sampleRate ? `${player.current.sampleRate} Hz` : '—' }}</td></tr>
               <tr><td style="color: var(--text-secondary)">码率</td><td>{{ formatBitrate(player.current.bitrate) }}</td></tr>

@@ -50,6 +50,9 @@ interface TrackRow {
   cover_hash: string | null
   poster_hash: string | null
   lyrics_path: string | null
+  decoded_path: string | null
+  decoder_id: string
+  decoder_name: string
   play_count: number
   last_played_at: number | null
   rating: number
@@ -80,6 +83,11 @@ export interface TrackInput {
   coverHash: string | null
   posterHash: string | null
   lyricsPath: string | null
+  /** 扩展解析器产出的解码缓存路径；跳过扩展时为空 */
+  decodedPath: string | null
+  /** `<extId>/<formatId>`，没有经过扩展解码时为空串 */
+  decoderId: string
+  decoderName: string
 }
 
 export function mapTrack(row: TrackRow): Track {
@@ -108,6 +116,9 @@ export function mapTrack(row: TrackRow): Track {
     coverHash: row.cover_hash,
     posterHash: row.poster_hash,
     lyricsPath: row.lyrics_path,
+    decodedPath: row.decoded_path ?? null,
+    decoderId: row.decoder_id ?? '',
+    decoderName: row.decoder_name ?? '',
     playCount: row.play_count,
     lastPlayedAt: row.last_played_at,
     rating: row.rating,
@@ -130,6 +141,12 @@ const SORT_COLUMNS: Record<TrackSort, string> = {
 /** 媒体协议用它判断「这个路径确实是库里的曲目」：移除扫描目录后仍可继续播放 */
 export function isLibraryTrackPath(path: string): boolean {
   return Boolean(getDb().prepare('SELECT 1 FROM tracks WHERE path = ? LIMIT 1').get(path))
+}
+
+/** 按原始路径取一条曲目（播放协议把路径还原成 Track 时用） */
+export function getTrackByPath(path: string): Track | null {
+  const row = getDb().prepare('SELECT * FROM tracks WHERE path = ? LIMIT 1').get(path) as TrackRow | undefined
+  return row ? mapTrack(row) : null
 }
 
 /**
@@ -330,17 +347,18 @@ export function upsertTracks(items: TrackInput[]): { added: number; updated: num
   const insert = db.prepare(`
     INSERT INTO tracks (path, kind, title, artist, album, album_artist, track_no, disc_no, year,
       genre, duration_ms, bitrate, sample_rate, channels, codec, width, height, size, mtime,
-      added_at, cover_hash, poster_hash, lyrics_path)
+      added_at, cover_hash, poster_hash, lyrics_path, decoded_path, decoder_id, decoder_name)
     VALUES (@path, @kind, @title, @artist, @album, @albumArtist, @trackNo, @discNo, @year,
       @genre, @durationMs, @bitrate, @sampleRate, @channels, @codec, @width, @height, @size, @mtime,
-      @addedAt, @coverHash, @posterHash, @lyricsPath)
+      @addedAt, @coverHash, @posterHash, @lyricsPath, @decodedPath, @decoderId, @decoderName)
   `)
   const update = db.prepare(`
     UPDATE tracks SET kind = @kind, title = @title, artist = @artist, album = @album,
       album_artist = @albumArtist, track_no = @trackNo, disc_no = @discNo, year = @year,
       genre = @genre, duration_ms = @durationMs, bitrate = @bitrate, sample_rate = @sampleRate,
       channels = @channels, codec = @codec, width = @width, height = @height, size = @size,
-      mtime = @mtime, cover_hash = @coverHash, poster_hash = @posterHash, lyrics_path = @lyricsPath
+      mtime = @mtime, cover_hash = @coverHash, poster_hash = @posterHash, lyrics_path = @lyricsPath,
+      decoded_path = @decodedPath, decoder_id = @decoderId, decoder_name = @decoderName
     WHERE path = @path
   `)
 
@@ -363,6 +381,23 @@ export function upsertTracks(items: TrackInput[]): { added: number; updated: num
   })
   run(items)
   return { added, updated }
+}
+
+/** 播放协议/转码按需重解析后，把最新的解码缓存路径写回曲目行 */
+export function updateTrackDecoded(path: string, decodedPath: string, decoderId: string, decoderName: string): void {
+  getDb()
+    .prepare('UPDATE tracks SET decoded_path = ?, decoder_id = ?, decoder_name = ? WHERE path = ?')
+    .run(decodedPath, decoderId, decoderName, path)
+}
+
+/**
+ * 扩展升级/卸载后让它名下的解码缓存失效：只清空 decoded_path，保留 decoder_id，
+ * 这样播放时还能按「这是一首由扩展解码的曲目」去重新解析或明确报错。
+ */
+export function invalidateDecodedForExtension(extId: string): void {
+  getDb()
+    .prepare("UPDATE tracks SET decoded_path = NULL WHERE decoder_id LIKE ? ESCAPE '\\'")
+    .run(`${extId.replace(/[\\%_]/g, '\\$&')}/%`)
 }
 
 /** 扫描增量判断用：path → (mtime,size,id)，避免为每首歌单独查一次库。 */

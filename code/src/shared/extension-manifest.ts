@@ -4,9 +4,11 @@ import type { ExtensionPermission } from '@shared/types'
 export const EXTENSION_PERMISSIONS = [
   'library:read',
   'player:control',
+  'player:events',
   'ui:command',
   'theme',
-  'lyrics:provide'
+  'lyrics:provide',
+  'format:provide'
 ] as const satisfies readonly ExtensionPermission[]
 
 /** 当前脚本语言版本：2 = Lys 脚本（apiVersion 1 的受限 JS 已不再加载） */

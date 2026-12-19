@@ -884,7 +884,7 @@ pub fn write_registry(target: &Path, bytes: u64) -> Result<(), String> {
     let uninstall_result = (|| {
         set_reg_string(uninstall_key, "DisplayName", "Lyra")?;
         set_reg_string(uninstall_key, "DisplayVersion", VERSION)?;
-        set_reg_string(uninstall_key, "Publisher", "Lyra")?;
+        set_reg_string(uninstall_key, "Publisher", "Dfrisc 俱乐部科技工作团")?;
         set_reg_string(uninstall_key, "InstallLocation", &target.to_string_lossy())?;
         set_reg_string(
             uninstall_key,

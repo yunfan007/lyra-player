@@ -22,13 +22,14 @@ Lyra 不是“又一个网页套壳播放器”。它只做一件事：把你已
 
 ![Lyra 音乐库](docs/screenshots/01-library.png)
 
-## 1.2.0 更新
+## 1.3.0 更新
 
-- **播放模式可以直选**：播放条最左的模式图标现在点开是四项菜单——顺序播放、列表循环、单曲循环、随机播放；当前模式打勾，设置页切换也会立即同步
-- **桌面歌词不再只是“看得见”**：非锁定状态底部有可拖动进度条、当前/总时长、上一首、播放/暂停、下一首；锁定后自动收起，仍然保持鼠标穿透
-- **文件夹视图修好了**：目录查询的末尾分隔符转义错误导致所有文件夹都查不到曲目，现在按扫描目录和子目录点进去都会正常列出已入库歌曲
-- **纯音乐不再报“没有歌词”**：歌词窗和右栏歌词面板统一显示“纯音乐 · 请欣赏”，需要逐行歌词时放同名 `.lrc` 即可
-- 1.1.0 的退出稳定性、歌词锁定解锁、静音后手调音量、音乐库“播放全部”全部保留
+- **扩展可以“接格式”了：文件类型解析器**。扩展用 `lyra.formats.register` 登记后缀与文件头魔数，扫描到对应文件时先由扩展解码成普通音视频，再交给官方解析器完成标签、封面、入库、播放与转码；解码结果按「路径 + 大小 + 修改时间 + 解析器」缓存到 `decoded\`，源文件一变自动失效
+- **纯 Lys 写成的 NCM 解码器示例**：`code/examples/extensions/lyra.ncm-decoder/` 完整实现了密钥段、元数据段、封面跳过与改版 RC4 音频解密，导入启用后 `.ncm` 可直接入库播放与转码；没装解析器扩展时，加密格式仍然默认拒绝
+- **扩展 API 全面加宽**：新增 `lyra.player.on/off` 与 `lyra.library.on/off` 事件面、`lyra.json.parse/stringify`、`lyra.fail`，以及一整套原生字节工具 `lyra.bytes.*`（XOR、RC4、AES-128-ECB、Base64 / Hex / UTF-8 等），单次调用有字节预算兜底
+- **新增《扩展开发指南》**：`latex/扩展开发指南.tex`，覆盖清单、权限、Lys 语法、全部 `lyra.*` API、解析器流程与排障，随四份文档一起编译
+- **「关于」页补全署名与致谢**：列出开发单位 Dfrisc 俱乐部科技工作团、DOCA 1.0 许可声明、主要开源组件；安装器的 `CompanyName`、`LegalCopyright` 与应用和功能里的 `Publisher` 同步统一为单位署名
+- 1.2.0 的播放模式直选、桌面歌词控制栏、文件夹视图修复、纯音乐文案，以及 1.1.0 的退出稳定性、歌词锁定解锁、静音后手调音量、音乐库“播放全部”全部保留
 
 ## 它适合谁
 
@@ -73,7 +74,7 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 参数按编码器真实能力收口：Opus 固定 48 kHz，MP3 上限 48 kHz，Ogg/Opus 不硬塞封面。失败时把 ffmpeg 的报错翻成人话，而不是甩一屏日志。
 
-加密格式（ncm / qmc / mflac / mgg / kgm / kwm / tm\*）在扫描、播放、转码三处统一拒绝。不实现、不引导、不“帮你找工具”。
+加密格式（ncm / qmc / mflac / mgg / kgm / kwm / tm\*）默认在扫描、播放、转码三处统一拒绝，Lyra 内置不解密、不引导、不“帮你找工具”。但扩展系统留了一道正门：**文件类型解析器**。扩展可以登记后缀与文件头魔数，先在自己的沙箱里把文件解码成普通音频，再交给官方解析器完成标签、封面、播放与转码；解码结果缓存在用户数据目录的 `decoded\` 里，源文件一变就自动失效。没装解析器扩展时，行为与以前完全一致。
 
 ![格式转码](docs/screenshots/07-tools.png)
 
@@ -83,7 +84,9 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 这不是为了炫技，而是因为“把 JS 关进沙箱”永远是在追漏洞。换一门从根上没有这些能力的语言，边界才是真的。
 
-`code/examples/extensions/` 里有两个能直接导入的例子：一个水墨主题，一个“45 分钟后暂停”。
+扩展面现在已经铺得相当开：菜单命令、轻提示、配色主题、歌词兜底、播放器控制、播放/暂停/切歌事件、曲库查询与曲库事件、定时器、JSON 与一整套原生字节工具（XOR、RC4、AES-128-ECB），以及可以把加密容器接进官方解析链的文件类型解析器。
+
+`code/examples/extensions/` 里有三个能直接导入的例子：**水墨主题**、**45 分钟后暂停**，以及一个完整的 **NCM 解码器**——纯 Lys 写成的改版 RC4 + AES-128-ECB 解密流程，导入启用后 `.ncm` 直接入库播放、还能转码。所有细节见 [`latex/扩展开发指南.tex`](latex/扩展开发指南.tex)。
 
 ![扩展设置](docs/screenshots/09-settings-extensions.png)
 
@@ -111,22 +114,22 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 ## 下载
 
-到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.2.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
+到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.3.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
 
 | 包 | 适合谁 |
 | --- | --- |
-| [`Lyra-1.2.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.2.0/Lyra-1.2.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式；版本、安装位置与上一版本写入 `HKCU`，下次安装自动识别升级/修复，卸载走系统设置。 |
-| [`Lyra-1.2.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.2.0/Lyra-1.2.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
+| [`Lyra-1.3.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.3.0/Lyra-1.3.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式；版本、安装位置与上一版本写入 `HKCU`，下次安装自动识别升级/修复，卸载走系统设置。 |
+| [`Lyra-1.3.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.3.0/Lyra-1.3.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
 
 两个包都**没有代码签名**。首次运行若被 SmartScreen 拦下，点“更多信息 → 仍要运行”。
 
 ### 三步开始
 
-1. 运行 `Lyra-1.2.0-Setup.exe`，或解压便携包后双击 exe
+1. 运行 `Lyra-1.3.0-Setup.exe`，或解压便携包后双击 exe
 2. 左侧「添加文件夹」，选你的音乐目录
 3. 双击任意一首
 
-安装版数据在 `%APPDATA%\lyra\`：`lyra.db`、`covers\`、`extensions\`。便携版同样的东西在 `LyraData\`。
+安装版数据在 `%APPDATA%\lyra\`：`lyra.db`、`covers\`、`extensions\`、`decoded\`。便携版同样的东西在 `LyraData\`。
 
 ## 从源码构建
 
@@ -152,11 +155,11 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 | `code/src/renderer/` | Vue 3 界面、播放器、歌词窗 |
 | `code/native/` | C++ Node-API：文件头嗅探 + Windows 音频硬件信息 |
 | `code/installer/` | Rust 原生 Windows 安装器与卸载器 |
-| `latex/` | 使用、编译、部署三份文档源 |
+| `latex/` | 使用、编译、部署、扩展开发四份文档源 |
 | `docs/screenshots/` | README 与文档使用的界面截图 |
 | `code/examples/` | 可直接导入的 Lys 示例扩展 |
 | `assets/` | 图标、托盘图与品牌资源 |
-| `release/` | 1.2.0 安装包与便携包 |
+| `release/` | 1.3.0 安装包与便携包 |
 
 ## 文档
 
@@ -165,8 +168,9 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 | [`latex/使用指南.tex`](latex/使用指南.tex) | 建库、播放、歌单、歌词、快捷键 |
 | [`latex/编译指南.tex`](latex/编译指南.tex) | 环境、门禁、两种包、离线与排错 |
 | [`latex/部署文档.tex`](latex/部署文档.tex) | 安装、便携、数据迁移与发布验收 |
+| [`latex/扩展开发指南.tex`](latex/扩展开发指南.tex) | 清单、权限、Lys 语法、`lyra.*` API 与文件类型解析器 |
 
-三份主文档用 XeLaTeX 编译，源文件都在 `latex/`。
+四份主文档用 XeLaTeX 编译，源文件都在 `latex/`。
 
 ## 已知边界
 
@@ -179,11 +183,14 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 - 移除扫描目录只影响之后的扫描，已入库曲目保留
 - `.lrc` 只按 UTF-8 读，GBK 歌词请先转码
 - 旧版 JS 扩展不再加载，需要按 Lys 重写
+- 加密容器默认拒绝；要播放 `.ncm` 这类文件，得自己安装并授权对应的类型解析器扩展（仓库自带 NCM 示例），解析器也不能访问当前文件以外的任何路径
 - 没有开发者工具，排障走 TestMode 或命令行 stderr
 
 ## 许可
 
 使用作者自订的 [**Dfrisc 开放内容协议（DOCA）1.0**](LICENSE.md)，不属于 MIT / Apache / GPL，以中文文本为唯一正式版本。
+
+开发单位：Dfrisc 俱乐部科技工作团。
 
 用人话说：**随便用，可商用，改完可以闭源，署名不是义务，也没有“改了必须开源”的传染条款。** 只保留一条底线：不要拿作者的名义或商标做背书。具体以 [`LICENSE.md`](LICENSE.md) 为准。
 

@@ -16,7 +16,7 @@ export type { Program } from './ast'
 export { Interpreter, isScriptFunction, type HostBindings, type InterpreterOptions } from './interp'
 export { parse } from './parser'
 export { tokenize } from './lexer'
-export { toLys, toHost, toText, truthy, typeName, isMap, isCallable, makeMap } from './values'
+export { toLys, toHost, toText, truthy, typeName, isMap, isCallable, makeMap, markCallable } from './values'
 export type { LysValue, LysMap, LysCallable } from './values'
 
 /** 编译（= 词法 + 语法）。运行期错误由 Interpreter 抛，同样带行列号 */

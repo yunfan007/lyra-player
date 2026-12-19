@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{编译指南}
-\renewcommand{\LyraVersion}{1.2.0}
+\renewcommand{\LyraVersion}{1.3.0}
 
 \begin{document}
 
@@ -221,7 +221,7 @@ portable:
 静默模式适合自动化验收：
 
 \begin{lstlisting}
-release\Lyra-1.2.0-Setup.exe /S /D=C:\Tools\Lyra
+release\Lyra-1.3.0-Setup.exe /S /D=C:\Tools\Lyra
 C:\Tools\Lyra\uninstall.exe /S
 \end{lstlisting}
 
@@ -307,7 +307,7 @@ Get-Item release\win-unpacked\resources\native\lyra_sniff.node
 
 \begin{itemize}
   \item 只认容器头，不做完整解码；损坏文件仍可能进入媒体分支，后续由播放器报错。
-  \item NCM / QMC 只识别、不解密；Lyra 不实现、也不引导绕过加密。
+  \item NCM / QMC 等加密容器默认只识别、不内置解密；用户可以自行安装并授权提供「文件类型解析器」的扩展（示例见 \code{code/examples/extensions/lyra.ncm-decoder}），解码结果写进 \code{decoded\textbackslash} 缓存后再交给官方解析链。
   \item 模块加载失败不是致命错误；TypeScript 回退保证扫描仍可用。
   \item Node-API 与 Electron ABI 解耦，但换架构（x64 → ARM64）仍要重编。
 \end{itemize}
@@ -330,6 +330,7 @@ if (portableDir) app.setPath('userData', join(portableDir, 'LyraData'))
 \code{LyraData\textbackslash lyra.db} & 曲库、设置、歌单、插件授权 \\
 \code{LyraData\textbackslash covers\textbackslash} & 封面缓存 \\
 \code{LyraData\textbackslash extensions\textbackslash} & 已安装扩展 \\
+\code{LyraData\textbackslash decoded\textbackslash} & 扩展类型解析器的解码缓存（可删，可重建） \\
 \code{LyraData\textbackslash Cache\textbackslash} 等 & Chromium 缓存与 GPUCache \\
 \bottomrule
 \end{tabularx}
@@ -430,9 +431,9 @@ npm run pack:win
 \section{产物自检}
 
 \begin{lstlisting}
-Get-Item release\Lyra-1.2.0-Setup.exe, release\Lyra-1.2.0-portable-x64.zip |
+Get-Item release\Lyra-1.3.0-Setup.exe, release\Lyra-1.3.0-portable-x64.zip |
   Select-Object Name, Length
-Get-FileHash release\Lyra-1.2.0-Setup.exe, release\Lyra-1.2.0-portable-x64.zip -Algorithm SHA256
+Get-FileHash release\Lyra-1.3.0-Setup.exe, release\Lyra-1.3.0-portable-x64.zip -Algorithm SHA256
 \end{lstlisting}
 
 便携版发行包不是裸 exe，而是把便携版 exe、README 和 LICENSE 打成一个 zip：
@@ -440,9 +441,9 @@ Get-FileHash release\Lyra-1.2.0-Setup.exe, release\Lyra-1.2.0-portable-x64.zip -
 \begin{lstlisting}
 $stage = 'release\portable-staging'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-Copy-Item release\Lyra-1.2.0-portable-x64.exe $stage
+Copy-Item release\Lyra-1.3.0-portable-x64.exe $stage
 Copy-Item README.md, LICENSE.md $stage
-Compress-Archive -Path "$stage\*" -DestinationPath release\Lyra-1.2.0-portable-x64.zip -Force
+Compress-Archive -Path "$stage\*" -DestinationPath release\Lyra-1.3.0-portable-x64.zip -Force
 Remove-Item -Recurse -Force $stage
 \end{lstlisting}
 
@@ -457,7 +458,7 @@ node -e "const a=require('@electron/asar');const p='release/win-unpacked/resourc
 安装版冒烟：
 
 \begin{enumerate}
-  \item 双击 \code{Lyra-1.2.0-Setup.exe}，选一个带空格和中文的目录，确认能装完；
+  \item 双击 \code{Lyra-1.3.0-Setup.exe}，选一个带空格和中文的目录，确认能装完；
   \item 启动后看任务栏与开始菜单图标是否为新图标；
   \item 关闭窗口应收进托盘（默认 \code{closeToTray} 开），托盘右键能退出；
   \item 设置页能看到版本号与安装路径；TestMode 能显示 C++ 嗅探器已加载；
@@ -467,7 +468,7 @@ node -e "const a=require('@electron/asar');const p='release/win-unpacked/resourc
 安装器也可以先跑静默冒烟，不弹窗：
 
 \begin{lstlisting}
-release\Lyra-1.2.0-Setup.exe /S /D=$env:TEMP\LyraSmoke
+release\Lyra-1.3.0-Setup.exe /S /D=$env:TEMP\LyraSmoke
 Get-Content $env:TEMP\LyraSetup.log -Tail 5
 $env:TEMP\LyraSmoke\uninstall.exe /S
 \end{lstlisting}
@@ -513,18 +514,21 @@ $env:TEMP\LyraSmoke\uninstall.exe /S
   \item[$\square$] \code{release\textbackslash} 里没有混入 TestMode 的 \code{Authority}、调试日志或本地配置
 \end{itemize}
 
-\section{附：重新生成这三份 PDF}
+\section{附：重新生成这几份 PDF}
 
-三份主文档是 LaTeX 排版的，源文件在 \code{latex/}，公共版式是 \code{lyra-doc.sty}。需要 MiKTeX 或 TeX Live，并用 \code{xelatex}（不是 \code{pdflatex}），因为中文、封面图和字体都依赖 XeTeX。
+四份主文档（使用指南、编译指南、部署文档、扩展开发指南）都是 LaTeX 排版的，源文件在 \code{latex/}，公共版式是 \code{lyra-doc.sty}。需要 MiKTeX 或 TeX Live，并用 \code{xelatex}（不是 \code{pdflatex}），因为中文、封面图和字体都依赖 XeTeX。
+
+最省事的方式是跑仓库根目录的 \code{build.ps1}：加上 \code{-Docs} 会按文件名顺序编译 \code{latex/} 下全部 \code{.tex}，输出到 \code{release\textbackslash docs\textbackslash}。手动单独编译某一份时：
 
 \begin{lstlisting}
 cd latex
 xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "使用指南.tex"
 xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "编译指南.tex"
 xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "部署文档.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "扩展开发指南.tex"
 \end{lstlisting}
 
-每份跑两遍，第二遍才会把目录、页码和 \code{LastPage} 交叉引用补齐。
+每份跑两遍，第二遍才会把目录、页码和 \code{LastPage} 交叉引用补齐。新增文档不需要改脚本：把 \code{.tex} 放进 \code{latex/} 就会被自动收进去。
 
 注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../docs/pdf'}。编译目录必须是 \code{latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../docs/screenshots} 和 \code{../assets}。
 

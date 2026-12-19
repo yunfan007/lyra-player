@@ -5,6 +5,7 @@ import type { TranscodeJob, TranscodeOptions } from '@shared/types'
 import { expandTemplate, hasUnknownToken, safeRelativePath } from '@shared/naming'
 import { getTrack } from './library'
 import { isEncryptedExtension } from './encrypted'
+import { describeMissingDecoder, ensureTrackSource } from './media-source'
 import { buildTranscodeArgs, getFfmpegStatus, getToolPaths, runFfmpeg, summarizeFfmpegError } from './ffmpeg'
 
 /*
@@ -35,6 +36,8 @@ const TARGET_EXT: Record<string, string> = {
 interface JobInternal extends TranscodeJob {
   durationMs: number
   override: boolean
+  /** 真正喂给 ffmpeg 的输入文件：扩展解码过的曲目指向解码缓存，普通曲目就是源文件 */
+  inputPath: string
   /** 入队那一刻的参数快照：队列里可能同时存在两批不同格式的任务 */
   options: TranscodeOptions
   handle?: { kill: () => void }
@@ -97,7 +100,7 @@ export class TranscodeQueue {
   }
 
   private publicJob(job: JobInternal): TranscodeJob {
-    const { durationMs: _duration, override: _override, options: _options, handle: _handle, ...rest } = job
+    const { durationMs: _duration, override: _override, options: _options, handle: _handle, inputPath: _inputPath, ...rest } = job
     return rest
   }
 
@@ -157,8 +160,12 @@ export class TranscodeQueue {
         finishedAt: null,
         durationMs: track?.durationMs ?? 0,
         override: options.conflict === 'overwrite',
+        inputPath: '',
         options: { ...options }
       }
+
+      // 先算出真正能喂给 ffmpeg 的输入：扩展解码过的曲目走解码缓存，必要时按需重解析
+      const sourcePath = track && status.ffmpeg.available ? ensureTrackSource(track) : null
 
       if (!track) {
         base.status = 'refused'
@@ -166,9 +173,12 @@ export class TranscodeQueue {
       } else if (!status.ffmpeg.available) {
         base.status = 'refused'
         base.message = '未找到可用的 ffmpeg，转码不可用'
-      } else if (isEncryptedExtension(track.path)) {
+      } else if (
+        !sourcePath ||
+        (!track.decodedPath && !track.decoderId && isEncryptedExtension(track.path))
+      ) {
         base.status = 'refused'
-        base.message = 'Lyra 不解密加密格式，请使用未加密的原始文件。'
+        base.message = describeMissingDecoder(track)
       } else if (hasUnknownToken(options.template)) {
         base.status = 'refused'
         base.message = '命名模板含有未知占位符，只支持 {artist} {album} {track} {title}'
@@ -231,6 +241,7 @@ export class TranscodeQueue {
       reserved.add(target.toLowerCase())
 
       base.target = target
+      base.inputPath = sourcePath!
       this.jobs.set(jobId, base)
       this.order.push(jobId)
       accepted.push(this.publicJob(base))
@@ -273,9 +284,9 @@ export class TranscodeQueue {
 
     let temp = ''
     try {
-      if (!existsSync(job.source)) {
+      if (!existsSync(job.inputPath)) {
         job.status = 'failed'
-        job.message = '源文件已不存在'
+        job.message = '源文件已不存在（若为扩展解码曲目，可能是解码缓存失效，请重新播放或扫描以重建）'
         return
       }
 
@@ -296,7 +307,7 @@ export class TranscodeQueue {
       const ffmpegPath = getToolPaths().ffmpeg
       if (!ffmpegPath) throw new Error('未找到可用的 ffmpeg')
 
-      const args = buildTranscodeArgs(job.source, temp, job.options, true)
+      const args = buildTranscodeArgs(job.inputPath, temp, job.options, true)
       const handle = runFfmpeg(ffmpegPath, args, job.durationMs, (ratio) => {
         job.progress = ratio
         this.emit(job)

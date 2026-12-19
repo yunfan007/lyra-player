@@ -15,6 +15,7 @@ import { CH, type MenuGroup, type UiCommand } from '@shared/channels'
 import { getFfmpegStatus } from './services/ffmpeg'
 import { audioInfoNative } from './services/native-sniff'
 import { getSettings, setSettings } from './services/settings'
+import { clearAllDecoded } from './services/format-resolvers'
 import {
   addScanFolder,
   addTracksToPlaylist,
@@ -166,6 +167,12 @@ export function registerIpc(ctx: Ctx): void {
   ipcMain.handle(CH.libraryTrack, (_e, id: number) => getTrack(id))
   ipcMain.handle(CH.libraryMarkPlayed, (_e, id: number) => {
     markPlayed(id)
+    // 扩展的 library.on('played') 事件：先让界面拿到调用结果，再异步式地通知扩展
+    try {
+      ctx.extensions.emitLibraryEvent('played', { id })
+    } catch (err) {
+      console.error('[extensions] played 事件处理失败', err)
+    }
     return true
   })
   ipcMain.handle(CH.librarySetFavorite, (_e, id: number, favorite: boolean) =>
@@ -182,6 +189,8 @@ export function registerIpc(ctx: Ctx): void {
     // 扫描线程还在跑时清库，后面几批结果会把刚清掉的索引又写回来
     if (ctx.isScanning()) throw new Error('正在扫描曲库，请先停止扫描再清空')
     clearLibrary()
+    // 曲库索引清空后，扩展解码缓存也一起清掉；下次扫描会按当前扩展重新解码
+    clearAllDecoded()
     return true
   })
 

@@ -1,0 +1,10 @@
+{
+  "id": "lyra.ncm-decoder",
+  "name": "NCM 解码器（示例）",
+  "version": "1.0.0",
+  "description": "演示文件类型解析器：把网易云音乐 NCM 容器解密成普通 MP3 / FLAC，再交给官方解析器入库与播放。",
+  "author": "Lyra",
+  "apiVersion": 2,
+  "main": "main.lys",
+  "permissions": ["format:provide"]
+}

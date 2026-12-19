@@ -1,0 +1,517 @@
+\documentclass[11pt,a4paper,fontset=windows]{ctexart}
+\usepackage{lyra-doc}
+\renewcommand{\LyraDocKind}{扩展开发指南}
+\renewcommand{\LyraVersion}{1.3.0}
+
+\begin{document}
+
+\lyracover{扩展开发指南}{用 Lys 给 Lyra 加一点自己的东西}{清单、权限、脚本 API 与文件类型解析器}
+
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\section{扩展模型}
+
+一个 Lyra 扩展就是一个普通文件夹，里面至少有两样东西：
+
+\begin{lstlisting}
+my-extension/
+|-- manifest.json   扩展清单：身份、入口、权限
+`-- main.lys        入口脚本：用 Lys 语言编写
+\end{lstlisting}
+
+它没有子进程、没有 Node.js、没有网络，也没有 DOM。宿主读入 \code{main.lys}，交给内置的 Lys 解释器执行；脚本能碰到的外部世界，只有 \code{lyra.*} 这一组宿主 API，而且每个 API 在调用瞬间都会再核对一次权限。
+
+\subsection{扩展能扩展哪些面}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+扩展面 & 入口 \\
+\midrule
+菜单命令 & \code{lyra.ui.command(id, title, fn)}，出现在「工具」菜单 \\
+轻提示 & \code{lyra.ui.toast(text)} \\
+配色主题 & \code{lyra.theme.define(id, name, tokens)}，只覆盖颜色 token \\
+歌词兜底 & \code{lyra.lyrics.onRequest(fn)}，本地歌词缺失时回调 \\
+播放器控制 & \code{lyra.player.play/pause/toggle/next/prev/seek} \\
+播放器事件 & \code{lyra.player.on/off}：切歌、播放、暂停、状态更新 \\
+曲库只读查询 & \code{lyra.library.search(query)} 与 \code{lyra.library.favorite} \\
+曲库事件 & \code{lyra.library.on/off}：扫描结束、曲目被播放 \\
+定时器 & \code{lyra.timer.after/every/cancel} \\
+文件类型解析器 & \code{lyra.formats.register(spec)}：先解码，再交给官方解析器 \\
+字节工具 & \code{lyra.bytes.*}：二进制读写、XOR、RC4、AES-128-ECB 等 \\
+JSON 工具 & \code{lyra.json.parse/stringify} \\
+\bottomrule
+\end{tabularx}
+
+\subsection{扩展做不到什么}
+
+\begin{itemize}
+  \item 不能读写任意文件；文件只能通过解析器会话 \code{session.read/write} 访问「当前这一个文件」。
+  \item 不能发起网络请求，不能启动进程，不能加载原生代码。
+  \item 没有 \code{eval}、\code{require}、Promise、原型链、异常捕获语句；出错会中止本次调用并记入扩展错误。
+  \item 不能改布局与尺寸；主题只能覆盖颜色类 CSS 变量。
+  \item 没有持久化存储；需要跨会话记住状态时，脚本里没有对应 API（可借助 \code{lyra.log} 输出到主进程日志，但不保证留存）。
+  \item 每次顶层执行与每次回调调用都有步数预算（fuel），死循环会被强制中止。
+\end{itemize}
+
+\section{清单 manifest.json}
+
+清单必须是合法 JSON，并通过如下校验：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 约束 \\
+\midrule
+\code{id} & 3--64 字符；字母、数字、点、下划线、连字符，且以字母或数字开头。同时是安装目录名 \\
+\code{name} & 1--64 字符的显示名 \\
+\code{version} & 1--32 字符的版本文本 \\
+\code{description} & 可选，最长 300 字符 \\
+\code{author} & 可选，最长 64 字符 \\
+\code{apiVersion} & 必须等于 \code{2}；旧的 1（受限 JS）不再加载 \\
+\code{main} & 入口脚本，必须以 \code{.lys} 结尾；不允许绝对路径或 \code{..} \\
+\code{permissions} & 权限数组，取值见下表；未声明的权限不会被授权 \\
+\code{contributes} & 可选；\code{commands} 仅为保留字段，实际命令以脚本调用 \code{lyra.ui.command} 为准 \\
+\bottomrule
+\end{tabularx}
+
+一个完整的清单：
+
+\begin{lstlisting}
+{
+  "id": "lyra.ncm-decoder",
+  "name": "NCM 解码器（示例）",
+  "version": "1.0.0",
+  "description": "把网易云音乐 NCM 容器解密成普通 MP3 / FLAC。",
+  "author": "Lyra",
+  "apiVersion": 2,
+  "main": "main.lys",
+  "permissions": ["format:provide"]
+}
+\end{lstlisting}
+
+\section{权限}
+
+权限在清单里声明，由用户在启用扩展时一次性确认；运行时每次调用宿主 API 都会重新检查当前授权。
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+权限 & 允许做什么 \\
+\midrule
+\code{library:read} & \code{lyra.library.search}、\code{lyra.library.favorite}、\code{lyra.library.on/off} \\
+\code{player:control} & \code{lyra.player.play/pause/toggle/next/prev/seek} \\
+\code{player:events} & \code{lyra.player.on/off} \\
+\code{ui:command} & \code{lyra.ui.command}、\code{lyra.ui.toast} \\
+\code{theme} & \code{lyra.theme.define} \\
+\code{lyrics:provide} & \code{lyra.lyrics.onRequest} \\
+\code{format:provide} & \code{lyra.formats.register} \\
+\bottomrule
+\end{tabularx}
+
+\begin{lyratip}[不需要权限的部分]
+\code{lyra.log}、\code{lyra.now}、\code{lyra.fail}、\code{lyra.player.state}、\code{lyra.timer.*}、\code{lyra.bytes.*}、\code{lyra.json.*} 不需要声明权限；它们只操作脚本自己的数据或只读快照。
+\end{lyratip}
+
+升级扩展时，如果权限集合发生任何变化（多了或少了），Lyra 会强制停用并清空已授权列表，要求用户重新确认，避免扩展借升级悄悄扩权。
+
+\section{安装、启用与卸载}
+
+\begin{enumerate}
+  \item 在「设置 → 扩展」点击导入，选择扩展文件夹。Lyra 先校验清单与入口，再拷入用户数据目录的 \code{extensions\textbackslash <id>\textbackslash}；新导入的扩展默认停用。
+  \item 打开开关时，若存在尚未授权的声明权限，会弹出确认框，列出每条权限的中文说明；拒绝则保持停用。
+  \item 启用后脚本顶层代码立即执行一次：注册命令、主题、歌词回调、事件监听器与文件类型解析器都在这一阶段完成。
+  \item 停用：清掉该扩展注册的定时器、监听器与文件类型解析器。
+  \item 重新加载（升级代码或改脚本调试）：先停用、清空它的解码缓存并把曲目记录上的解码路径作废，再按需重新启动。
+  \item 卸载：停用、删除数据库记录、清理解码缓存与扩展目录。
+\end{enumerate}
+
+设置页的扩展卡片会列出它声明的权限中文短标签，以及它已注册的文件类型解析器（解析器 id、名称、后缀、魔数、优先级）。注册了解析器的新扩展启用后，需要重新扫描一次曲库才能把已有文件解码入库。
+
+\section{Lys 语言速览}
+
+Lys 长得像 JavaScript 的一个很小的子集，但语义完全由 Lyra 自己定义。
+
+\subsection{词法与字面量}
+
+\begin{itemize}
+  \item 注释：\code{//} 或 \code{\#} 行注释；\code{/* ... */} 块注释不嵌套。
+  \item 数字：整数与小数；字符串：单引号或双引号，只认五种转义 \code{\textbackslash n} \code{\textbackslash t} \code{\textbackslash r} \code{\textbackslash\textbackslash} \code{\textbackslash "} \code{\textbackslash '}。
+  \item 布尔 \code{true}/\code{false}，空值 \code{null}。
+  \item 列表 \code{[1, 2, 3]}（允许尾逗号）；映射 \code{\{ a: 1, "b": 2 \}}（键可以是标识符或字符串）。
+  \item 入口脚本大小上限 512 KB。
+\end{itemize}
+
+\subsection{语句}
+
+\begin{lstlisting}
+let count = 0;                 // 定义新变量
+set count = count + 1;         // 给已有变量或成员赋值（没有 ++ / --）
+
+if (count > 3) {               // 条件必须带圆括号
+  lyra.log("big");
+} else if (count == 3) {
+  lyra.log("three");
+} else {
+  lyra.log("small");
+}
+
+while (count < 10) {           // 条件必须带圆括号
+  set count = count + 1;
+}
+
+for item in [1, 2, 3] {        // 只有 for 变量 in 可迭代
+  lyra.log(str(item));
+}
+
+fn add(a, b) {                 // 函数必须用 fn 声明在顶层或块内，没有匿名函数字面量
+  return a + b;
+}
+\end{lstlisting}
+
+\begin{lyrawarn}[没有匿名函数]
+\code{lyra.player.on}、\code{lyra.timer.every}、\code{lyra.formats.register} 这类需要回调的参数，必须传入已经用 \code{fn} 定义好的函数名，例如 \code{lyra.player.on("play", onPlay)}；不能写 \code{fn(x) \{ ... \}}。
+\end{lyrawarn}
+
+没有 \code{++}、\code{+=}、三元运算符 \code{?:}、\code{try/catch}、\code{throw}。需要中止当前调用时用 \code{lyra.fail(原因)}。
+
+\subsection{运算符}
+
+算术 \code{+ - * / \%}；比较 \code{== != < <= > >=}；逻辑 \code{\&\& || !}；一元负号 \code{-}；下标 \code{a[i]} 与成员 \code{a.b}；调用 \code{f(...)}。字符串用 \code{+} 拼接（与非字符串相加时按展示文本转换）。
+
+\subsection{内建函数}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+函数 & 作用 \\
+\midrule
+\code{len(x)} & 字符串、列表长度，或映射的键数量 \\
+\code{str(x)} / \code{num(x)} & 转文本 / 转数字（失败报错） \\
+\code{range(from, to, step)} & 生成数字列表，\code{step} 不能为 0 \\
+\code{keys(map)} & 映射的键列表 \\
+\code{has(container, key)} & 映射是否有键，或列表下标是否越界（返回布尔） \\
+\code{push(list, value)} & 向列表尾部追加并返回该列表 \\
+\code{join(list, sep)} / \code{split(text, sep)} & 拼接 / 按分隔符切分字符串 \\
+\code{trim(text)} / \code{upper(text)} / \code{lower(text)} & 去首尾空白 / 大写 / 小写 \\
+\code{type(v)} & 返回中文类型名：数字、字符串、布尔、空值、列表、映射、函数之一 \\
+\code{abs / floor / ceil / round} & 数学函数，只接受数字 \\
+\code{min(a, b)} / \code{max(a, b)} & 两数取小 / 取大 \\
+\bottomrule
+\end{tabularx}
+
+\section{lyra 宿主 API}
+
+下面用 \code{->} 表示返回值。所有参数在边界处都会做类型收窄；类型不对会直接报错并中止本次调用。
+
+\subsection{基础}
+
+\begin{itemize}
+  \item \code{lyra.log(text)} -> \code{null}：写到主进程 stdout（带 \code{[ext:<id>]} 前缀），不弹窗、不落盘。
+  \item \code{lyra.now()} -> 数字：当前毫秒时间戳（同 \code{Date.now()}）。
+  \item \code{lyra.fail(message)}：抛出可读错误，中止本次调用。Lys 里代替 \code{throw}。
+\end{itemize}
+
+\subsection{播放器：lyra.player}
+
+\code{lyra.player.state()} -> 只读快照映射，字段如下：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 含义 \\
+\midrule
+\code{trackId} & 当前曲目 id；空闲时为 \code{null} \\
+\code{title} / \code{artist} / \code{album} & 当前曲目信息，空闲时为空串 \\
+\code{playing} & 是否正在播放（布尔） \\
+\code{positionMs} / \code{durationMs} & 当前位置与总时长（毫秒） \\
+\bottomrule
+\end{tabularx}
+
+控制类方法（需要 \code{player:control}）：
+
+\begin{itemize}
+  \item \code{play()} \quad \code{pause()} \quad \code{toggle()} \quad \code{next()} \quad \code{prev()}
+  \item \code{seek(ms)}：跳转到指定毫秒，\code{ms} 必须是非负有限数字。
+\end{itemize}
+
+事件（需要 \code{player:events}）：
+
+\begin{itemize}
+  \item \code{lyra.player.on(event, fn)} -> \code{true}：注册监听器。
+  \item \code{lyra.player.off(event)} -> \code{true}：移除该事件的全部监听器；不传事件名或传空串则清空所有播放器监听器。
+  \item 每个事件最多 32 个监听器。
+\end{itemize}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+事件 & 触发时机与参数（参数都是同一个快照映射） \\
+\midrule
+\code{track} & 当前曲目变化且新曲目非空 \\
+\code{play} & \code{playing} 从否变是 \\
+\code{pause} & \code{playing} 从是变否 \\
+\code{state} & 任意可见字段变化（含进度约每 500ms 的更新） \\
+\bottomrule
+\end{tabularx}
+
+\begin{lyratip}[别在 state 里做重活]
+\code{state} 在播放期间会持续到来。监听器要轻，且不要在里面注册新监听器或递归触发事件。
+\end{lyratip}
+
+\subsection{曲库：lyra.library}
+
+需要 \code{library:read}。
+
+\begin{itemize}
+  \item \code{lyra.library.search(query)} -> 列表：\code{query} 是映射，可含 \code{search}（标题/艺术家/专辑关键词）、\code{artist}、\code{album}、\code{limit}（默认 50，最大 200）。每条返回 \code{\{ id, title, artist, album, durationMs \}}，不暴露文件路径。
+  \item \code{lyra.library.favorite(trackId, value)}：收藏（\code{true}）或取消收藏（\code{false}）。
+  \item \code{lyra.library.on(event, fn)} / \code{lyra.library.off(event)}：同播放器事件的规则（每事件最多 32 个监听器）。
+\end{itemize}
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+事件 & 参数 \\
+\midrule
+\code{scanDone} & \code{\{ added, updated, removed, unsupported, cancelled \}}，扫描收尾时派发 \\
+\code{played} & \code{\{ id \}}，某首曲目被标记为播放过一次时派发 \\
+\bottomrule
+\end{tabularx}
+
+\subsection{界面：lyra.ui}
+
+需要 \code{ui:command}。
+
+\begin{itemize}
+  \item \code{lyra.ui.command(id, title, fn)} -> \code{true}：在「工具」菜单注册一条命令，点击时调用 \code{fn()}。一个扩展最多 50 条命令，同一 id 只保留最后一次注册。
+  \item \code{lyra.ui.toast(text)} -> \code{true}：在窗口底部弹出轻提示。
+\end{itemize}
+
+\subsection{主题：lyra.theme}
+
+需要 \code{theme}。
+
+\code{lyra.theme.define(id, name, tokens)} -> \code{true}。\code{tokens} 是 CSS 变量到颜色字面量的映射：
+
+\begin{itemize}
+  \item 键必须匹配 \code{--[a-z0-9-]}（1--48 字符）；不在颜色白名单里的键（如尺寸、字体变量）会被静默丢弃。
+  \item 值只接受颜色字面量：\code{\#rgb}、\code{\#rrggbb}、\code{\#rrggbbaa}、\code{rgb(...)}、\code{rgba(...)}、\code{hsl(...)}、\code{hsla(...)}、\code{transparent}。\code{url()}、\code{var()} 等会被丢弃。
+  \item 一个扩展最多 20 套主题。
+\end{itemize}
+
+可覆盖的 token 参见示例 \code{lyra.theme-ink}：\code{--bg}、\code{--surface}、\code{--border}、\code{--text}、\code{--primary}、\code{--on-primary}、\code{--success}、\code{--warning}、\code{--danger} 等。
+
+\subsection{歌词：lyra.lyrics}
+
+需要 \code{lyrics:provide}。
+
+\code{lyra.lyrics.onRequest(fn)} -> \code{true}：注册唯一的歌词回调。参数是 \code{\{ title, artist, album, durationMs \}}；返回 LRC 文本（字符串）即作为歌词，返回空串或非字符串表示没有。多个扩展时按加载顺序询问，第一个给出非空结果的生效。
+
+\subsection{定时器：lyra.timer}
+
+\begin{itemize}
+  \item \code{lyra.timer.after(ms, fn)} -> 数字句柄：一次性定时。
+  \item \code{lyra.timer.every(ms, fn)} -> 数字句柄：周期定时。
+  \item \code{lyra.timer.cancel(handle)} -> \code{true}。
+  \item 间隔会被夹到 200 毫秒 -- 24 小时；一个扩展最多同时持有 64 个定时器；停用或卸载时统一清理。
+\end{itemize}
+
+\subsection{JSON：lyra.json}
+
+\begin{itemize}
+  \item \code{lyra.json.parse(text)} -> Lys 值：输入必须是字符串且不超过 256 KB，嵌套层数不超过 32；解析失败会报错。
+  \item \code{lyra.json.stringify(value)} -> 字符串：输出不超过 256 KB；\code{null} 等输出为 \code{"null"}。
+\end{itemize}
+
+\subsection{字节工具：lyra.bytes}
+
+二进制数据在 Lys 里统一用「字节串」表示：JS 的 \code{string}，每个字符的码位 0--255 恰好对应一个字节（宿主内部按 latin1 转换）。文本请用 \code{utf8Encode/utf8Decode} 来回转换，不要把多字节文本直接当字节串用。
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+函数 & 作用 \\
+\midrule
+\code{byte(data, i)} & 取第 i 个字节的无符号数值（0--255） \\
+\code{char(code)} & 由 0--255 的数字构造 1 字节字节串 \\
+\code{fromList(list)} & 0--255 的数字列表转字节串（最多 1,000,000 项） \\
+\code{toList(data)} & 字节串转数字列表 \\
+\code{slice(data, start, end)} & 切片 [start, end)，end 可省略表示到末尾；越界报错 \\
+\code{utf8Decode(data)} / \code{utf8Encode(text)} & UTF-8 解码 / 编码 \\
+\code{base64Decode(text)} / \code{base64Encode(data)} & Base64 解码 / 编码 \\
+\code{hexEncode(data)} / \code{hexDecode(text)} & 十六进制编码 / 解码 \\
+\code{xor(data, key)} & 用循环重复的 key 逐字节异或 \\
+\code{rc4(data, key)} & 标准 RC4 加解密（同一密钥处理两次还原） \\
+\code{aesEcbDecrypt(data, key, unpad)} & AES-ECB 解密；key 为 16/24/32 字节字节串或文本；\code{unpad} 为 \code{true} 时去掉 PKCS\#7 填充 \\
+\bottomrule
+\end{tabularx}
+
+限制：单次 \code{read}/\code{write} 不超过 64 MB；\code{fromList}/\code{toList} 每次最多 1,000,000 项；单次脚本调用（包括定时器回调、事件回调、解析器调用各自重新计数）累计处理的字节数不超过 512 MB。注意 \code{aesEcbDecrypt} 只提供解密，不提供加密。
+
+\section{文件类型解析器}
+
+这是扩展系统里权限最大、也最有用的一项能力：当某类文件官方解析器不认识（例如加密容器），扩展可以先把它解成普通音视频流，再由 Lyra 的官方链路完成后续全部处理。
+
+\subsection{处理流程总览}
+
+\begin{lstlisting}
+扫描发现文件
+  -> 后缀匹配 / 文件头魔数匹配（扩展注册的解析器）
+  -> 调用扩展 resolve(session) -> 写出解码文件、返回 { extension, meta }
+  -> 写入解码缓存目录
+  -> 官方 buildTrackInput：music-metadata / ffprobe / 封面
+  -> 曲库记录（以原始路径为键，另存 decoded_path / decoder_id / decoder_name）
+  -> 播放（lyra-media:// 协议读解码缓存）
+  -> 转码（ffmpeg 的输入换成解码缓存，界面仍显示原始文件）
+\end{lstlisting}
+
+\subsection{注册：lyra.formats.register(spec)}
+
+需要 \code{format:provide}。\code{spec} 是映射：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 约束 \\
+\midrule
+\code{id} & 必填；1--32 字符，字母、数字、点、下划线、连字符，首字符为字母或数字；同一扩展内不能重复 \\
+\code{name} & 显示名，最长 64 字符，缺省用 \code{id} \\
+\code{extensions} & 必填；1--16 个小写字母数字后缀，可带前导点（会自动去掉） \\
+\code{magic} & 可选；最长 32 字节的单字节 ASCII 前缀，例如 \code{"CTENFDAM"}；只比较文件头前 32 字节 \\
+\code{priority} & 可选整数，默认 0；越大越先匹配，相同优先级按注册先后 \\
+\code{resolve} & 必填；用 \code{fn} 定义的解析函数（不是调用结果） \\
+\bottomrule
+\end{tabularx}
+
+匹配顺序：先按后缀（优先级从高到低），没有后缀匹配再按魔数（同样按优先级）。魔数匹配让改了后缀的文件也能被认领：只要装了带 \code{magic} 的解析器，扫描器遇到 \code{ncm}/\code{qmc} 等加密后缀时会先读文件头判断是否交给扩展，而不是直接拒绝。
+
+\subsection{resolve(session) 会话对象}
+
+宿主同步调用 \code{resolve}，传入一个映射：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+成员 & 说明 \\
+\midrule
+\code{session.name} & 原始文件名（含后缀） \\
+\code{session.extension} & 原始后缀，小写不带点 \\
+\code{session.size} & 原始文件字节数 \\
+\code{session.read(offset, length)} & 读原始文件，返回字节串；\code{length} 为 0 时返回空串；单次最多 64 MB，越界报错 \\
+\code{session.write(bytes)} & 向解码缓存顺序追加字节串，返回写入长度；单次最多 64 MB；必须按顺序写，不能回退或跳转 \\
+\bottomrule
+\end{tabularx}
+
+一次解析中 \code{read} 与 \code{write} 累计读写字节数上限 1 GiB；输出必须非空。
+
+\subsection{返回值}
+
+\code{resolve} 必须返回以下两种之一：
+
+\begin{itemize}
+  \item 字符串：输出扩展名，例如 \code{"mp3"}；
+  \item 映射 \code{\{ extension: "flac", meta: \{ ... \} \}}（\code{ext} 也可作为 \code{extension} 的别名）。
+\end{itemize}
+
+输出扩展名必须是 Lyra 本来就支持的音视频后缀（与内置 \code{AUDIO\_EXTENSIONS} / \code{VIDEO\_EXTENSIONS} 一致，如 \code{mp3}、\code{flac}、\code{wav}、\code{m4a}、\code{ogg}、\code{opus}、\code{aac}、\code{mp4} 等），并且决定解码文件按音频还是视频处理。
+
+\code{meta} 是元数据兜底，只收以下字段，超长或类型不符会被丢弃；官方解析器能从解码文件读出值时优先用官方值，读不出时才用这里：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 类型与范围 \\
+\midrule
+\code{title}、\code{artist}、\code{album}、\code{albumArtist}、\code{genre} & 字符串，去首尾空白后取前 300 字符 \\
+\code{trackNo}、\code{discNo} & 正整数 \\
+\code{year} & 1000--9999 的整数，小数取整 \\
+\bottomrule
+\end{tabularx}
+
+\subsection{解码缓存与失效}
+
+\begin{itemize}
+  \item 路径：\code{\%APPDATA\%\textbackslash lyra\textbackslash decoded\textbackslash <extId>\textbackslash <key>.<输出扩展名>}，旁边 \code{<key>.json} 记录输出扩展名、\code{meta} 与解析器身份。
+  \item \code{key} 是 \code{sha1(原始路径小写 | 大小 | 四舍五入后的 mtime | 扩展 id | 解析器 id)} 的前 32 位十六进制；源文件被替换、修改大小或 mtime，或换了扩展/解析器，都会自动生成新 key，不会读到旧缓存。
+  \item 解析先写 \code{<key>.<随机>.part} 临时文件，校验通过后 \code{rename} 为正式缓存；任何失败都会删掉临时文件，不留下半截缓存。
+  \item 缓存命中判断：\code{.json} 存在、输出扩展名合法、对应解码文件存在且非空。
+  \item 解码文件丢失或损坏时，播放协议 \code{lyra-media://} 会按需重新调用扩展解析并回写曲库的 \code{decoded\_path}。
+  \item 扩展重新加载、升级、卸载、清除曲库索引时，对应解码缓存会被删掉，曲目上的解码路径也会置空。
+\end{itemize}
+
+\subsection{失败语义}
+
+\begin{itemize}
+  \item \code{resolve} 抛出的任何错误（\code{lyra.fail} 或 API 报错）都会被宿主包装成「<解析器名> 解析失败：<原因>」。
+  \item 扫描阶段解析失败的文件进入「不支持的文件」，原因记为 \code{decode-failed}，并附上具体错误；不会把原始加密文件再交给官方解析器。
+  \item 未安装任何认领该后缀的扩展时，\code{ncm}、\code{qmc*}、\code{mflac}、\code{mgg}、\code{kgm}、\code{kwm}、\code{tm*} 仍按原策略记为 \code{encrypted} 拒绝；转码在入队前也会用同样的判断给出明确拒绝原因。
+\end{itemize}
+
+\section{完整示例：NCM 解码器}
+
+\code{code/examples/extensions/lyra.ncm-decoder/} 是一个可直接导入的 \code{format:provide} 示例，演示完整的算法流程：
+
+\begin{enumerate}
+  \item 检查文件长度不小于 40 字节，且前 8 字节为 \code{CTENFDAM}。
+  \item 偏移 10 处 4 字节小端整数为密钥段长度；密钥段经 XOR \code{0x64}、AES-128-ECB 解密（密钥 \code{hzHRAmso5kInbaxW}，去 PKCS\#7 填充）后去掉前 17 字节，得到 RC4 密钥。
+  \item 紧跟的 4 字节为元数据段长度；元数据经 XOR \code{0x63}、去掉前缀 \code{163 key(Don't modify):}、Base64 解码、AES-128-ECB 解密（使用脚本常量 \code{META\_KEY}，同样要 \code{unpad}）后去掉 \code{music:} 前缀得到 JSON，用 \code{lyra.json.parse} 解析。
+  \item 跳过 4 字节 CRC 与 5 字节空隙，再按「4 字节长度 + 封面数据」跳过封面，余下为音频流。
+  \item 用 RC4 密钥按改版 KSA 生成 256 字节掩码，循环 XOR 解密音频；先解出前 64 KB 判断真实格式：\code{fLaC} 记为 \code{flac}，\code{ID3} 或帧同步记为 \code{mp3}。
+  \item 按 4 MB 分块解密并 \code{session.write}，避免触到单次 64 MB 上限；最后返回 \code{\{ extension, meta \}}，把元数据里的 \code{musicName}/\code{album}/\code{artist} 作为兜底。
+\end{enumerate}
+
+脚本骨架：
+
+\begin{lstlisting}
+let CORE_KEY = "hzHRAmso5kInbaxW";
+let MAX_KEY_BYTES = 4096;
+let CHUNK = 4194304;
+
+fn resolve(s) {
+  if (s.size < 40) { lyra.fail("NCM 文件过短"); }
+  if (s.read(0, 8) != "CTENFDAM") { lyra.fail("不是 NCM 文件"); }
+  // ... 解析密钥段 / 元数据段 / 跳过封面 ...
+  // ... 分块解密音频并 s.write(...) ...
+  return { extension: outExt, meta: hints };
+}
+
+lyra.formats.register({
+  id: "ncm",
+  name: "NCM 解码器",
+  extensions: ["ncm"],
+  magic: "CTENFDAM",
+  priority: 10,
+  resolve: resolve
+});
+\end{lstlisting}
+
+\section{另外两个最小示例}
+
+\begin{description}
+  \item[lyra.theme-ink] 只用 \code{theme} 权限，调用一次 \code{lyra.theme.define} 注册「水墨」配色。
+  \item[lyra.sleep-timer] 用 \code{ui:command} 在工具菜单加一条「45 分钟后暂停」，用 \code{player:control} 暂停，用 \code{lyra.timer.every} 每秒检查截止时间。
+\end{description}
+
+写自己的扩展时，从 \code{code/examples/extensions/} 拷一个最接近的文件夹，改 \code{manifest.json} 的 \code{id}、名称和入口即可；用「设置 → 扩展」导入后开启，修改脚本后点重新加载生效。
+
+\section{调试与排障}
+
+\begin{itemize}
+  \item \code{lyra.log} 的内容写到主进程 stdout（开发模式下直接可见；打包后不落盘）。
+  \item 脚本语法错误、运行时错误、权限不足、超限都会出现在扩展卡片的错误状态里；修复后重新加载。
+  \item 解析器相关排障：在「设置 → 扩展」确认解析器已出现在该扩展的解析器列表里；在「设置 → 曲库 → 不支持的文件」查看 \code{decode-failed} 的具体原因；重新扫描后生效。
+  \item 「右栏 → 信息」中新增的「解码」一行显示当前曲目是否经扩展解码以及使用的解析器名称。
+\end{itemize}
+
+\begin{tabularx}{0.95\linewidth}{@{}p{0.42\linewidth}X@{}}
+\toprule
+现象 & 可能原因 \\
+\midrule
+提示缺少权限 & 清单没有声明该权限，或升级后权限变化被重置授权，重新启用即可 \\
+「这里应该是 (」之类的语法错误 & \code{if}/\code{while}/\code{else if} 的条件没有加圆括号 \\
+「这里需要一个值」 & 用了 \code{++}、\code{+=} 等不存在的语法，或把回调写成了匿名 \code{fn(...)} \\
+解析器未出现在列表中 & 脚本顶层没有执行到 \code{lyra.formats.register}，或注册校验报错 \\
+文件没有进入曲库 & 扫描前扩展未启用、未重新扫描；或「不支持的文件」里看到具体原因 \\
+输出扩展名被拒绝 & \code{resolve} 返回值不是受支持的音视频后缀 \\
+超过字节预算 & 单次调用读写超过 1 GiB，或字节工具累计超过 512 MB；缩小分块或减少重复拷贝 \\
+\bottomrule
+\end{tabularx}
+
+\begin{lyratip}[安全边界回顾]
+解析器只能读写「发起解析的那个文件」与临时输出，不能访问其他路径；它写出的缓存会再交给官方解析器与 ffmpeg 处理，因此输出仍受官方格式校验约束。不要为不可信文件安装来源不明的解析扩展。
+\end{lyratip}
+
+\end{document}

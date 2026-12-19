@@ -7,8 +7,10 @@ import type { ScanProgress } from '@shared/types'
 import { CH } from '@shared/channels'
 import { openDatabase, closeDatabase } from './services/db'
 import { initCovers, resolveCoverFile } from './services/covers'
-import { isLibraryTrackPath, listScanFolders } from './services/library'
+import { getTrackByPath, isLibraryTrackPath, listScanFolders } from './services/library'
 import { scanFolder } from './services/scanner'
+import { configureDecodedCache } from './services/format-resolvers'
+import { ensureTrackSource } from './services/media-source'
 import { getSettings } from './services/settings'
 import { ExtensionHost } from './services/extensions'
 import { createMainWindow, getMainWindow, markQuitting, sendToMain, showMainWindow } from './window'
@@ -196,12 +198,20 @@ function registerMediaProtocol(): void {
 
       const filePath = resolve(Buffer.from(key, 'base64url').toString('utf8'))
       const roots = allowedRoots()
+      const track = getTrackByPath(filePath)
       // 目录被移除后曲目仍留在库里（README 明确说不会顺手删），播放不能因此 403；
       // 精确命中 tracks.path 也放行，查询走 UNIQUE 索引，代价很小。
       const inside = roots.some((root) => filePath === root || filePath.startsWith(root + sep))
-      if (!inside && !isLibraryTrackPath(filePath)) return new Response(null, { status: 403 })
+      if (!inside && !track) return new Response(null, { status: 403 })
       if (!existsSync(filePath)) return new Response(null, { status: 404 })
-      return await serveFile(filePath, request)
+      // 扩展解析器解码过的曲目：实际喂给媒体元素的是解码缓存；缓存丢了就按需重解析
+      let servePath = filePath
+      if (track && (track.decodedPath || track.decoderId)) {
+        const source = ensureTrackSource(track)
+        if (!source || !existsSync(source)) return new Response(null, { status: 404 })
+        servePath = source
+      }
+      return await serveFile(servePath, request)
     } catch {
       return new Response(null, { status: 500 })
     }
@@ -269,6 +279,19 @@ async function startScan(folderId?: number): Promise<void> {
     currentPath: '',
     message
   })
+
+  // 扩展的 library.on('scanDone') 事件：放在收尾广播之后，保证界面已拿到最新曲库
+  try {
+    extensions.emitLibraryEvent('scanDone', {
+      added: totals.added,
+      updated: totals.updated,
+      removed: totals.removed,
+      unsupported: totals.unsupported,
+      cancelled
+    })
+  } catch (err) {
+    console.error('[extensions] scanDone 事件处理失败', err)
+  }
 }
 
 function applyThemeSource(): void {
@@ -302,6 +325,8 @@ if (!gotLock) {
       return
     }
     initCovers(join(userData, 'covers'))
+    // 扩展解码缓存：<userData>/decoded/<extId>/<key>.<ext>
+    configureDecodedCache(join(userData, 'decoded'))
 
     registerMediaProtocol()
     if (!process.env['ELECTRON_RENDERER_URL']) {

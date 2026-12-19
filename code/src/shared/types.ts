@@ -47,6 +47,12 @@ export interface Track {
   coverHash: string | null
   posterHash: string | null
   lyricsPath: string | null
+  /** 扩展类型解析器产出的解码缓存路径；普通曲目为 null */
+  decodedPath: string | null
+  /** 产出解码缓存的扩展标识（`<extId>/<formatId>`）；普通曲目为空串 */
+  decoderId: string
+  /** 解码扩展的显示名，给信息面板和排查用 */
+  decoderName: string
   playCount: number
   lastPlayedAt: number | null
   rating: number
@@ -136,7 +142,7 @@ export interface ScanProgress {
 
 export interface UnsupportedFile {
   path: string
-  reason: 'encrypted' | 'container' | 'unknown-container' | 'unreadable'
+  reason: 'encrypted' | 'container' | 'unknown-container' | 'unreadable' | 'decode-failed'
   detail: string
 }
 
@@ -179,9 +185,20 @@ export interface FfmpegStatus {
 export type ExtensionPermission =
   | 'library:read'
   | 'player:control'
+  | 'player:events'
   | 'ui:command'
   | 'theme'
   | 'lyrics:provide'
+  | 'format:provide'
+
+/** 扩展在运行时注册的文件类型解析器摘要；设置页用它展示「这个扩展认哪些后缀」 */
+export interface ExtensionFormatInfo {
+  id: string
+  name: string
+  extensions: string[]
+  magic: string
+  priority: number
+}
 
 export interface ExtensionManifest {
   id: string
@@ -213,6 +230,8 @@ export interface ExtensionInfo {
   status: 'stopped' | 'running' | 'error'
   errors: number
   lastError: string
+  /** 该扩展当前注册的类型解析器（未启用或已停用时为空） */
+  formats: ExtensionFormatInfo[]
 }
 
 export interface ExtensionTheme {

@@ -5,6 +5,7 @@ import type { ScanFolder, ScanProgress, UnsupportedFile } from '@shared/types'
 import { AUDIO_EXTENSIONS, UNPLAYABLE_VIDEO_EXTENSIONS, VIDEO_EXTENSIONS } from '@shared/constants'
 import { buildTrackInput } from './metadata'
 import { detectEncryptedByMagic, hasKnownMediaMagic, isEncryptedExtension } from './encrypted'
+import { formatRegistry, resolveFileWithFormat, type ResolvedOutput } from './format-resolvers'
 import { sniffFileNative } from './native-sniff'
 import {
   clearUnsupportedUnder,
@@ -96,7 +97,15 @@ async function walk(root: string, onFound: (c: Candidate) => void, isCancelled: 
       }
       if (!entry.isFile()) continue
       const ext = extname(entry.name).replace('.', '').toLowerCase()
-      if (!isMediaExt(ext) && !isEncryptedExtension(full) && !isUnplayableVideoExt(ext)) continue
+      // 除了内置音视频后缀和已知加密容器，扩展注册的解析器后缀也要走进来
+      if (
+        !isMediaExt(ext) &&
+        !isEncryptedExtension(full) &&
+        !isUnplayableVideoExt(ext) &&
+        !formatRegistry.hasExtension(ext)
+      ) {
+        continue
+      }
       try {
         const stat = await fsp.stat(full)
         onFound({ path: full, size: stat.size, mtime: Math.round(stat.mtimeMs) })
@@ -181,14 +190,21 @@ export async function scanFolder(
 
   const todo: Candidate[] = []
   for (const c of candidates) {
-    // 先按扩展名挡掉加密容器：这类文件即使能读头也不该进库。
-    if (isEncryptedExtension(c.path)) {
-      unsupported.push({ path: c.path, reason: 'encrypted', detail: '加密或受保护容器，Lyra 不解密、不转码' })
+    // 扩展注册的类型解析器优先于内置判定：ncm 这类文件有解析器时不再直接丢进「不支持」
+    const customFormat = formatRegistry.matchByExtension(c.path)
+    // 没有后缀匹配，也没有任何按魔数工作的解析器时，加密容器才直接拒绝；
+    // 若存在魔数解析器，则放到 worker 里读文件头再决定（支持改了后缀的文件）
+    if (!customFormat && isEncryptedExtension(c.path) && !formatRegistry.hasMagicResolvers()) {
+      unsupported.push({
+        path: c.path,
+        reason: 'encrypted',
+        detail: '加密或受保护容器，未安装对应的类型解析扩展，Lyra 不解密、不转码'
+      })
       progress.unsupported += 1
       progress.processed += 1
       continue
     }
-    if (isUnplayableVideoExt(extname(c.path).replace('.', '').toLowerCase())) {
+    if (!customFormat && isUnplayableVideoExt(extname(c.path).replace('.', '').toLowerCase())) {
       unsupported.push({
         path: c.path,
         reason: 'container',
@@ -232,16 +248,56 @@ export async function scanFolder(
       const current = todo[cursor]
       cursor += 1
       try {
-        // 扩展名可以改：先看容器头，别让改名后的加密文件混进曲库再播放失败
-        const classified = await classifyFile(current.path)
-        if (classified?.reason === 'encrypted') {
-          unsupported.push(classified)
-          progress.unsupported = unsupported.length
-          progress.processed += 1
-          continue
+        const ext = extname(current.path).replace('.', '').toLowerCase()
+        // 第一步：按后缀找扩展解析器；没有的话再看文件头魔数（改名文件也能交给扩展）
+        let format = formatRegistry.matchByExtension(current.path)
+        if (!format && formatRegistry.hasMagicResolvers()) {
+          const head = await sniffHead(current.path)
+          format = formatRegistry.matchByMagic(head.subarray(0, 32))
         }
-        const input = await buildTrackInput(current.path, kindOf(extname(current.path).replace('.', '').toLowerCase()))
-        buffer.push(input)
+
+        let resolved: ResolvedOutput | null = null
+        if (format) {
+          try {
+            resolved = resolveFileWithFormat(current.path, format)
+          } catch (err) {
+            // 扩展解析失败：记入不支持清单，不要让原始加密文件掉进官方解析器
+            unsupported.push({
+              path: current.path,
+              reason: 'decode-failed',
+              detail: (err as Error).message || '扩展解析器执行失败'
+            })
+            progress.unsupported = unsupported.length
+            progress.currentPath = current.path
+            progress.processed += 1
+            continue
+          }
+        }
+
+        if (resolved) {
+          // 第二步：解码成功的文件交给官方解析器，曲库仍以原始路径为唯一键
+          const input = await buildTrackInput(resolved.decodedPath, resolved.kind, {
+            originalPath: current.path,
+            size: current.size,
+            mtime: current.mtime,
+            decodedPath: resolved.decodedPath,
+            decoderId: resolved.resolverId,
+            decoderName: resolved.resolverName,
+            metaHint: resolved.meta
+          })
+          buffer.push(input)
+        } else {
+          // 扩展名可以改：先看容器头，别让改名后的加密文件混进曲库再播放失败
+          const classified = await classifyFile(current.path)
+          if (classified?.reason === 'encrypted') {
+            unsupported.push(classified)
+            progress.unsupported = unsupported.length
+            progress.processed += 1
+            continue
+          }
+          const input = await buildTrackInput(current.path, kindOf(ext))
+          buffer.push(input)
+        }
       } catch (err) {
         // 读不出来的文件单列一条，别让它每次都悄悄重试、用户又不知道去哪找
         unsupported.push({
@@ -298,8 +354,10 @@ export async function scanFolder(
 
 /** 单独给导入路径用的嗅探：判断是否是加密容器（用于拖入时即时提示） */
 export async function classifyFile(filePath: string): Promise<UnsupportedFile | null> {
+  // 有扩展解析器认领时不再走内置的加密/未知容器拒绝逻辑
+  if (formatRegistry.match(filePath)) return null
   if (isEncryptedExtension(filePath)) {
-    return { path: filePath, reason: 'encrypted', detail: '加密或受保护容器，Lyra 不解密' }
+    return { path: filePath, reason: 'encrypted', detail: '加密或受保护容器，未安装对应的类型解析扩展' }
   }
   const native = sniffFileNative(filePath)
   if (native) {

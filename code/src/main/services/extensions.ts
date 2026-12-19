@@ -6,8 +6,9 @@ import { CH } from '@shared/channels'
 import { EXTENSION_PERMISSIONS, isSafeEntry, manifestSchema } from '@shared/extension-manifest'
 import type { LysCallable } from '@shared/lys'
 import { getDb } from './db'
-import { listTracks, setFavorite } from './library'
+import { invalidateDecodedForExtension, listTracks, setFavorite } from './library'
 import { ExtensionScript, type ScriptHooks } from './extension-script'
+import { clearDecodedForExtension, formatRegistry } from './format-resolvers'
 
 /*
  * 扩展宿主。
@@ -70,6 +71,8 @@ export class ExtensionHost {
     this.dir = join(userDataDir, 'extensions')
     mkdirSync(this.dir, { recursive: true })
     this.onChange = onChange
+    // 进程启动时注册表一定是空的；清一遍防止测试/重载路径留下旧引用
+    formatRegistry.clear()
     for (const row of this.rows()) {
       if (row.enabled) this.start(row.id)
     }
@@ -138,7 +141,8 @@ export class ExtensionHost {
         installedAt: row.installed_at,
         status: legacy ? 'error' : (entry?.status ?? 'stopped'),
         errors: entry?.errors ?? 0,
-        lastError: legacy ? '旧版 JS 扩展已停止支持，请换用 .lys 脚本版' : (entry?.lastError ?? '')
+        lastError: legacy ? '旧版 JS 扩展已停止支持，请换用 .lys 脚本版' : (entry?.lastError ?? ''),
+        formats: legacy ? [] : formatRegistry.summariesForExt(row.id)
       }
     })
   }
@@ -220,6 +224,10 @@ export class ExtensionHost {
     getDb()
       .prepare('UPDATE extensions SET name = ?, version = ?, api_version = ? WHERE id = ?')
       .run(manifest.name, manifest.version, manifest.apiVersion, manifest.id)
+
+    // 代码或版本变了：旧解码缓存可能不对应当前解析逻辑，先作废，下次扫描/播放重新解析
+    clearDecodedForExtension(manifest.id)
+    invalidateDecodedForExtension(manifest.id)
 
     // 升级后权限可能变了：多出来的要重新授权，少掉的也要清空记录，别让旧授权继续生效
     let granted: string[] = []
@@ -305,6 +313,9 @@ export class ExtensionHost {
 
   async reload(id: string): Promise<void> {
     this.stop(id)
+    // 重新加载的可能是改过的脚本：旧解码缓存与曲目上的 decoded_path 一起作废
+    clearDecodedForExtension(id)
+    invalidateDecodedForExtension(id)
     const row = this.row(id)
     if (row?.enabled) this.start(id)
     this.onChange()
@@ -314,6 +325,8 @@ export class ExtensionHost {
   async remove(id: string): Promise<void> {
     this.stop(id)
     getDb().prepare('DELETE FROM extensions WHERE id = ?').run(id)
+    clearDecodedForExtension(id)
+    invalidateDecodedForExtension(id)
     await fsp.rm(join(this.dir, id), { recursive: true, force: true })
     this.onChange()
   }
@@ -415,6 +428,27 @@ export class ExtensionHost {
         clearTimeout(handle)
         clearInterval(handle)
         entry.timers.delete(timerId)
+      },
+      // 文件类型解析器：把脚本里的 resolve 包成注册表可调用的入口。
+      // 这里不接 registerError：坏文件导致解析失败只记入「不支持的文件」，不能算扩展故障把扩展熔断。
+      registerFormat: (format) => {
+        if (formatRegistry.summariesForExt(id).length >= 16) {
+          throw new Error('一个扩展最多注册 16 个类型解析器')
+        }
+        formatRegistry.register({
+          extId: id,
+          id: format.id,
+          name: format.name,
+          extensions: format.extensions,
+          magic: format.magic,
+          priority: format.priority,
+          invoke: (session) => {
+            const current = entry.script
+            if (!current) throw new Error('扩展已停止，无法执行类型解析')
+            return current.invokeResolver(format.resolve, session)
+          }
+        })
+        this.onChange()
       }
     }
 
@@ -441,6 +475,8 @@ export class ExtensionHost {
       clearInterval(handle)
     }
     entry.timers.clear()
+    // 解析器注册表必须随扩展一起摘掉，否则停用后扫描/播放还会继续调用已卸载的脚本
+    formatRegistry.unregisterExt(id)
     entry.script = null
     this.hosts.delete(id)
   }
@@ -466,8 +502,53 @@ export class ExtensionHost {
     this.onChange()
   }
 
+  /**
+   * 播放状态上报（渲染层约 500ms 节流一次）：保存快照，并派发扩展的 player.on 事件。
+   * - track：trackId 变化且新曲目非空
+   * - play / pause：playing 翻转
+   * - state：以上任一变化，或进度/时长/曲目信息有更新
+   * 事件处理异常走错误熔断；如果某个扩展被熔断停用，本轮剩余事件不再发给它。
+   */
   updatePlayerState(snapshot: PlayerSnapshot): void {
+    const prev = this.playerState
     this.playerState = snapshot
+    const events: { name: string; payload: PlayerSnapshot }[] = []
+    const trackChanged = prev.trackId !== snapshot.trackId
+    if (trackChanged && snapshot.trackId !== null) events.push({ name: 'track', payload: snapshot })
+    const playChanged = prev.playing !== snapshot.playing
+    if (playChanged) events.push({ name: snapshot.playing ? 'play' : 'pause', payload: snapshot })
+    const stateChanged =
+      trackChanged ||
+      playChanged ||
+      prev.positionMs !== snapshot.positionMs ||
+      prev.durationMs !== snapshot.durationMs ||
+      prev.title !== snapshot.title ||
+      prev.artist !== snapshot.artist ||
+      prev.album !== snapshot.album
+    if (stateChanged) events.push({ name: 'state', payload: snapshot })
+    if (!events.length) return
+    for (const [extId, entry] of [...this.hosts]) {
+      for (const event of events) {
+        if (!entry.script) break
+        try {
+          entry.script.emitPlayerEvent(event.name, event.payload)
+        } catch (err) {
+          this.registerError(extId, errorText(err))
+        }
+      }
+    }
+  }
+
+  /** 派发曲库事件（scanDone / played）给 library.on 监听器 */
+  emitLibraryEvent(event: string, payload: unknown): void {
+    for (const [extId, entry] of [...this.hosts]) {
+      if (!entry.script) continue
+      try {
+        entry.script.emitLibraryEvent(event, payload)
+      } catch (err) {
+        this.registerError(extId, errorText(err))
+      }
+    }
   }
 
   runCommand(extId: string, commandId: string): void {
@@ -522,11 +603,13 @@ export class ExtensionHost {
 }
 
 const PERMISSION_LABELS: Record<string, string> = {
-  'library:read': '读取曲库信息，并可修改收藏状态',
+  'library:read': '读取曲库信息，监听扫描/播放记录事件，并可修改收藏状态',
   'player:control': '控制播放（播放、暂停、上下曲、跳转）',
+  'player:events': '监听播放事件（切歌、播放、暂停、状态更新）',
   'ui:command': '在菜单里添加命令、弹出轻提示',
   theme: '注册配色主题',
-  'lyrics:provide': '为没有歌词的曲目提供歌词'
+  'lyrics:provide': '为没有歌词的曲目提供歌词',
+  'format:provide': '注册文件类型解析器：读取待解析文件，把解码结果交给播放器继续处理'
 }
 
 function describePermission(permission: string): string {
