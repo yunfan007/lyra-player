@@ -19,6 +19,7 @@ import { useDesktopLyricsStore } from './stores/desktop-lyrics'
 import { useTestModeStore } from './stores/testmode'
 import { useUiStore } from './stores/ui'
 import { emitBus } from './utils/bus'
+import type { Track } from '@shared/types'
 
 /**
  * 界面根组件：只负责壳层、全局快捷键、主进程命令分发与启动编排。
@@ -217,6 +218,11 @@ onMounted(async () => {
   offs.push(window.lyra.library.onProgress((progress) => library.applyProgress(progress)))
   offs.push(window.lyra.ui.onCommand(handleUiCommand))
   offs.push(window.lyra.ui.onToast((text) => ui.toast(text)))
+  offs.push(
+    window.lyra.app.onOpenFilesAvailable(() => {
+      if (appReady) void drainOpenFiles()
+    })
+  )
   window.addEventListener('keydown', onKeydown)
 
   async function step(label: string, run: () => Promise<void> | void): Promise<void> {
@@ -257,7 +263,47 @@ onMounted(async () => {
   // 窗口不够宽时右栏默认收起，避免表格被压到读不清；用户仍可手动展开。
   if (window.innerWidth < 1400) ui.rightPanel = false
   else ui.rightPanel = settings.data.rightPanel
+
+  // 启动参数里带了文件（文件关联双击）：前面各步就绪后统一入库并自动播放
+  appReady = true
+  await drainOpenFiles()
 })
+
+/** 界面各 store 是否已完成启动，未完成前收到文件通知先留在主进程队列里 */
+let appReady = false
+let drainingOpenFiles = false
+
+/**
+ * 取走主进程攒下的待打开文件：
+ * - 已在曲库里的直接拿记录；未入库的按扫描链路解析后写入曲库；
+ * - 成功打开的文件整批作为播放队列，从第一首自动开始播放；
+ * - 打不开的文件把原因用轻提示说出来，不静默失败。
+ */
+async function drainOpenFiles(): Promise<void> {
+  if (drainingOpenFiles) return
+  drainingOpenFiles = true
+  try {
+    for (;;) {
+      const paths = await window.lyra.app.takeOpenFiles()
+      if (!paths.length) break
+      const tracks: Track[] = []
+      let lastError = ''
+      for (const file of paths) {
+        try {
+          const result = await window.lyra.app.ingestFile(file)
+          if (result.ok && result.track) tracks.push(result.track)
+          else lastError = result.error || `无法打开 ${file}`
+        } catch (err) {
+          lastError = (err as Error).message || `无法打开 ${file}`
+        }
+      }
+      if (tracks.length) await player.playList(tracks, 0)
+      if (lastError) ui.flash(`无法打开：${lastError}`, 'error')
+    }
+  } finally {
+    drainingOpenFiles = false
+  }
+}
 
 onBeforeUnmount(() => {
   offs.forEach((off) => off())

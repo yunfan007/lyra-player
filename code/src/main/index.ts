@@ -7,9 +7,10 @@ import type { ScanProgress } from '@shared/types'
 import { CH } from '@shared/channels'
 import { openDatabase, closeDatabase } from './services/db'
 import { initCovers, resolveCoverFile } from './services/covers'
-import { getTrackByPath, isLibraryTrackPath, listScanFolders } from './services/library'
+import { getTrackByPath, listScanFolders } from './services/library'
 import { scanFolder } from './services/scanner'
 import { configureDecodedCache } from './services/format-resolvers'
+import { enqueueOpenFiles, parseOpenFiles } from './services/open-files'
 import { ensureTrackSource } from './services/media-source'
 import { getSettings } from './services/settings'
 import { ExtensionHost } from './services/extensions'
@@ -31,6 +32,8 @@ import { testMode } from './services/testmode'
  * 系统媒体面板仍然是同一个会话，耳机按键依旧路由到这里。
  */
 app.commandLine.appendSwitch('enable-features', 'HardwareMediaKeyHandling,MediaSessionService')
+// 双击关联文件启动时没有用户手势，允许直接自动播放
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 
 /**
  * 调试只走 TestMode，不走 Electron 自带那一套：
@@ -60,6 +63,12 @@ function applyPortableDataDir(): void {
 }
 
 applyPortableDataDir()
+
+/**
+ * 文件关联：双击音频文件时系统把路径放在命令行里。
+ * 先收集起来，渲染层启动完成后自行取走并自动播放；第二实例由下面的事件补进来。
+ */
+enqueueOpenFiles(parseOpenFiles(process.argv))
 
 /** 任何 webContents 都不许开开发者工具：F12 / Ctrl+Shift+I 一并吃掉 */
 app.on('web-contents-created', (_event, contents) => {
@@ -304,8 +313,12 @@ if (!gotLock) {
   // 已有实例在跑：新进程直接退出，由旧实例的 second-instance 负责把窗口叫出来
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    // 第二次启动等于「把已经开着的那个拿到前面来」，收进托盘时也一样
+  app.on('second-instance', (_event, argv, workingDirectory) => {
+    // 第二次启动等于「把已经开着的那个拿到前面来」，收进托盘时也一样。
+    // 若带了文件参数（双击关联文件而旧实例已在运行），一起入队并提醒界面去取。
+    if (enqueueOpenFiles(parseOpenFiles(argv, workingDirectory))) {
+      sendToMain(CH.appOpenFilesAvailable, null)
+    }
     showMainWindow()
   })
 

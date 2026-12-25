@@ -169,6 +169,14 @@ export interface LyraApi {
   }
   app: {
     info(): Promise<AppInfo>
+    /** 取走主进程攒下的待打开文件（文件关联/命令行传入），并清空队列 */
+    takeOpenFiles(): Promise<string[]>
+    /** 打开系统默认应用设置页，让用户确认把 Lyra 设为默认音频播放器 */
+    openDefaultApps(): Promise<boolean>
+    /** 单文件入库：已索引直接返回，否则按扫描链路解析后入库 */
+    ingestFile(filePath: string): Promise<{ ok: boolean; track?: Track; error?: string }>
+    /** 主进程通知有新文件可取（第二实例带文件启动） */
+    onOpenFilesAvailable(cb: () => void): () => void
   }
   /** TestMode：替掉 Electron 自带开发者工具的那一套内部视图 */
   testmode: {

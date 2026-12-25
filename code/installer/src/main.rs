@@ -28,6 +28,7 @@ const ID_STARTMENU: u32 = 1005;
 const ID_LAUNCH: u32 = 1006;
 const ID_OPEN: u32 = 1007;
 const ID_PATH: u32 = 1008;
+const ID_SET_DEFAULT: u32 = 1009;
 // 轮询安装线程的定时器 ID；50ms 足够顺滑，又不会让 UI 线程空转。
 const TIMER_JOB: usize = 1;
 
@@ -72,6 +73,7 @@ struct App {
     primary: HWND,
     secondary: HWND,
     open_dir: HWND,
+    set_default: HWND,
     form_error: String,
     error_text: String,
     result_dir: PathBuf,
@@ -115,6 +117,7 @@ impl App {
             primary: 0,
             secondary: 0,
             open_dir: 0,
+            set_default: 0,
             form_error: String::new(),
             error_text: String::new(),
             result_dir,
@@ -312,6 +315,20 @@ impl App {
                 instance,
                 std::ptr::null_mut(),
             );
+            self.set_default = CreateWindowExW(
+                0,
+                button_class.as_ptr(),
+                wide("设为默认播放器").as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                0,
+                0,
+                10,
+                10,
+                self.hwnd,
+                ID_SET_DEFAULT as HMENU,
+                instance,
+                std::ptr::null_mut(),
+            );
 
             for control in [
                 self.path_edit,
@@ -322,6 +339,7 @@ impl App {
                 self.primary,
                 self.secondary,
                 self.open_dir,
+                self.set_default,
             ] {
                 if control != 0 {
                     SendMessageW(control, WM_SETFONT, self.fonts.f13 as WPARAM, 1);
@@ -353,6 +371,7 @@ impl App {
                 self.primary,
                 self.secondary,
                 self.open_dir,
+                self.set_default,
             ] {
                 if control != 0 {
                     SendMessageW(control, WM_SETFONT, self.fonts.f13 as WPARAM, 1);
@@ -373,6 +392,7 @@ impl App {
                 self.primary,
                 self.secondary,
                 self.open_dir,
+                self.set_default,
             ] {
                 if control != 0 {
                     ShowWindow(control, SW_HIDE);
@@ -439,15 +459,20 @@ impl App {
                 Step::Done => {
                     show(self.check_launch);
                     show(self.open_dir);
+                    show(self.set_default);
                     show(self.primary);
                     place(self.check_launch, x, s(224), w, s(24));
                     let finish_w = s(80);
                     let open_w = s(128);
+                    let default_w = s(128);
                     let finish_x = x + w - finish_w;
                     let open_x = finish_x - s(16) - open_w;
+                    let default_x = open_x - s(16) - default_w;
+                    place(self.set_default, default_x, by, default_w, bh);
                     place(self.open_dir, open_x, by, open_w, bh);
                     place(self.primary, finish_x, by, finish_w, bh);
                     set_text(self.check_launch, "立即启动 Lyra");
+                    set_text(self.set_default, "设为默认播放器");
                     set_text(self.primary, "完成");
                 }
                 Step::Error => {
@@ -894,6 +919,18 @@ impl App {
             DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
 
+        ui::text_in(
+            hdc,
+            "已登记 11 种音频格式。Windows 会保留以前选过的默认播放器；需要的话点「设为默认播放器」确认一次。",
+            x,
+            s(254),
+            w,
+            s(20),
+            self.fonts.f11,
+            t.muted,
+            DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+
         let box_rect = RECT::new(x, s(286), w, s(92));
         ui::round_rect(hdc, box_rect, 4, t.soft, t.border, 1);
         ui::text_in(
@@ -1327,6 +1364,11 @@ unsafe extern "system" fn wndproc(
                 ID_OPEN => {
                     if let Err(err) = install::open_folder(&app.result_dir) {
                         install::log_line(&format!("open folder failed: {err}"));
+                    }
+                }
+                ID_SET_DEFAULT => {
+                    if let Err(err) = install::open_default_apps() {
+                        install::log_line(&format!("open default apps failed: {err}"));
                     }
                 }
                 _ => {}

@@ -28,6 +28,8 @@ export const CH = {
   libraryUnsupported: 'library:unsupported',
   libraryClear: 'library:clear',
   libraryTree: 'library:tree',
+  /** 文件关联/命令行单文件入库（返回 Track 或错误说明） */
+  libraryIngestFile: 'library:ingest-file',
 
   playlistsList: 'playlists:list',
   playlistsCreate: 'playlists:create',
@@ -89,6 +91,8 @@ export const CH = {
   dialogOpenOutput: 'dialog:open-output',
   dialogConfirm: 'dialog:confirm',
   shellReveal: 'shell:reveal',
+  /** 打开 Windows 默认应用设置并定位到 Lyra（文件关联需要用户确认一次） */
+  appOpenDefaultApps: 'app:open-default-apps',
   menuShow: 'menu:show',
   playerCommand: 'player:command',
   playerState: 'player:state',
@@ -99,7 +103,11 @@ export const CH = {
   winClose: 'win:close',
   winIsMaximized: 'win:is-maximized',
   winStateChanged: 'win:state-changed',
-  appInfo: 'app:info'
+  appInfo: 'app:info',
+  /** 取走主进程攒下的待打开文件列表（启动参数或第二实例传入） */
+  appTakeOpenFiles: 'app:take-open-files',
+  /** 主进程 → 渲染进程：有新的待打开文件可取 */
+  appOpenFilesAvailable: 'app:open-files-available'
 } as const
 
 export type UiCommand =

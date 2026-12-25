@@ -1,7 +1,7 @@
 import { promises as fsp } from 'node:fs'
 import type { Dirent } from 'node:fs'
-import { extname, join, sep } from 'node:path'
-import type { ScanFolder, ScanProgress, UnsupportedFile } from '@shared/types'
+import { extname, join, resolve, sep } from 'node:path'
+import type { ScanFolder, ScanProgress, Track, UnsupportedFile } from '@shared/types'
 import { AUDIO_EXTENSIONS, UNPLAYABLE_VIDEO_EXTENSIONS, VIDEO_EXTENSIONS } from '@shared/constants'
 import { buildTrackInput } from './metadata'
 import { detectEncryptedByMagic, hasKnownMediaMagic, isEncryptedExtension } from './encrypted'
@@ -11,6 +11,7 @@ import {
   clearUnsupportedUnder,
   deleteTracksByPath,
   existingFileIndex,
+  getTrackByPath,
   recordUnsupported,
   touchScanFolder,
   upsertTracks
@@ -353,6 +354,63 @@ export async function scanFolder(
 }
 
 /** 单独给导入路径用的嗅探：判断是否是加密容器（用于拖入时即时提示） */
+/**
+ * 单文件入库：文件关联/命令行打开一个尚未索引的文件时使用。
+ *
+ * 与整目录扫描走同一条解析链：
+ * 1. 已在曲库里的直接返回旧记录（文件被改由常规重扫处理）；
+ * 2. 扩展类型解析器优先（后缀 → 魔数），解出的文件交给官方解析器；
+ * 3. 没有解析器时做内置加密/容器判定，拒绝项抛出可读原因；
+ * 4. 通过 `upsertTracks` 入库并按原始路径取回 `Track`。
+ */
+export async function ingestSingleFile(filePath: string): Promise<Track> {
+  const abs = resolve(filePath)
+  const existing = getTrackByPath(abs)
+  if (existing) return existing
+
+  const stat = await fsp.stat(abs).catch(() => null)
+  if (!stat || !stat.isFile()) throw new Error('文件不存在或不是普通文件')
+  const ext = extname(abs).replace('.', '').toLowerCase()
+  if (
+    !isMediaExt(ext) &&
+    !isEncryptedExtension(abs) &&
+    !isUnplayableVideoExt(ext) &&
+    !formatRegistry.hasExtension(ext)
+  ) {
+    throw new Error('不是受支持的音视频文件')
+  }
+
+  let format = formatRegistry.matchByExtension(abs)
+  if (!format && formatRegistry.hasMagicResolvers()) {
+    const head = await sniffHead(abs)
+    format = formatRegistry.matchByMagic(head.subarray(0, 32))
+  }
+  let resolved: ResolvedOutput | null = null
+  if (format) resolved = resolveFileWithFormat(abs, format)
+
+  let input: TrackInput
+  if (resolved) {
+    input = await buildTrackInput(resolved.decodedPath, resolved.kind, {
+      originalPath: abs,
+      size: stat.size,
+      mtime: Math.round(stat.mtimeMs),
+      decodedPath: resolved.decodedPath,
+      decoderId: resolved.resolverId,
+      decoderName: resolved.resolverName,
+      metaHint: resolved.meta
+    })
+  } else {
+    const classified = await classifyFile(abs)
+    if (classified) throw new Error(classified.detail || '该类型暂不支持直接播放')
+    input = await buildTrackInput(abs, kindOf(ext))
+  }
+
+  upsertTracks([input])
+  const track = getTrackByPath(abs)
+  if (!track) throw new Error('写入曲库失败')
+  return track
+}
+
 export async function classifyFile(filePath: string): Promise<UnsupportedFile | null> {
   // 有扩展解析器认领时不再走内置的加密/未知容器拒绝逻辑
   if (formatRegistry.match(filePath)) return null

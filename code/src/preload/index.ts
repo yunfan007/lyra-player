@@ -148,7 +148,15 @@ const api: LyraApi = {
     isMaximized: () => ipcRenderer.invoke(CH.winIsMaximized)
   },
   app: {
-    info: () => ipcRenderer.invoke(CH.appInfo)
+    info: () => ipcRenderer.invoke(CH.appInfo),
+    takeOpenFiles: () => ipcRenderer.invoke(CH.appTakeOpenFiles),
+    openDefaultApps: () => ipcRenderer.invoke(CH.appOpenDefaultApps),
+    ingestFile: (filePath: string) => ipcRenderer.invoke(CH.libraryIngestFile, filePath),
+    onOpenFilesAvailable: (cb) => {
+      const handler = (): void => cb()
+      ipcRenderer.on(CH.appOpenFilesAvailable, handler)
+      return () => ipcRenderer.off(CH.appOpenFilesAvailable, handler)
+    }
   },
   testmode: {
     status: () => ipcRenderer.invoke(CH.testModeStatus),

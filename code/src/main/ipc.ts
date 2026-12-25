@@ -13,6 +13,8 @@ import type {
 } from '@shared/types'
 import { CH, type MenuGroup, type UiCommand } from '@shared/channels'
 import { getFfmpegStatus } from './services/ffmpeg'
+import { ingestSingleFile } from './services/scanner'
+import { takeOpenFiles } from './services/open-files'
 import { audioInfoNative } from './services/native-sniff'
 import { getSettings, setSettings } from './services/settings'
 import { clearAllDecoded } from './services/format-resolvers'
@@ -185,6 +187,16 @@ export function registerIpc(ctx: Ctx): void {
   })
   ipcMain.handle(CH.libraryUnsupported, () => listUnsupported())
   ipcMain.handle(CH.libraryTree, () => listFolders())
+  // 双击文件/命令行打开的单个文件：走与扫描相同的解析链后入库，由渲染层立即播放
+  ipcMain.handle(CH.libraryIngestFile, async (_e, filePath: string) => {
+    if (typeof filePath !== 'string' || !filePath) return { ok: false, error: '文件路径无效' }
+    try {
+      const track = await ingestSingleFile(filePath)
+      return { ok: true, track }
+    } catch (err) {
+      return { ok: false, error: (err as Error).message || '无法解析该文件' }
+    }
+  })
   ipcMain.handle(CH.libraryClear, () => {
     // 扫描线程还在跑时清库，后面几批结果会把刚清掉的索引又写回来
     if (ctx.isScanning()) throw new Error('正在扫描曲库，请先停止扫描再清空')
@@ -416,6 +428,17 @@ export function registerIpc(ctx: Ctx): void {
     shell.showItemInFolder(path)
     return true
   })
+
+  // Windows 10/11 的 UserChoice 受哈希保护，程序不能替用户改默认值；
+  // 只能打开系统「默认应用」页让用户确认一次（Win11 会把 Lyra 定位到当前页）。
+  ipcMain.handle(CH.appOpenDefaultApps, async () => {
+    try {
+      await shell.openExternal('ms-settings:defaultapps?registeredAppUser=Lyra')
+      return true
+    } catch {
+      return false
+    }
+  })
   ipcMain.on(CH.menuShow, (event, group: MenuGroup, x: number, y: number) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win) popupMenu(group, win, x, y)
@@ -451,6 +474,9 @@ export function registerIpc(ctx: Ctx): void {
       error: '原生音频信息模块未加载'
     }
   }))
+
+  // 渲染层就绪后主动来取：启动参数里的文件、第二实例传进来的文件都在这里
+  ipcMain.handle(CH.appTakeOpenFiles, () => takeOpenFiles())
 
   // ---------- TestMode ----------
   // 状态本身不设防：界面要知道「为什么没开起来」。真正干活的三条必须过 active。

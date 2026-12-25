@@ -150,6 +150,10 @@ pub const CSIDL_APPDATA: i32 = 0x001A;
 pub const CSIDL_LOCAL_APPDATA: i32 = 0x001C;
 pub const SHGFP_TYPE_CURRENT: u32 = 0;
 
+/// 通知 Shell 关联已变更：资源管理器/开始菜单会重新读取文件关联与图标。
+pub const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+pub const SHCNF_IDLIST: u32 = 0x0000;
+
 pub const BIF_RETURNONLYFSDIRS: u32 = 0x0001;
 pub const BIF_EDITBOX: u32 = 0x0010;
 pub const BIF_NEWDIALOGSTYLE: u32 = 0x0040;
@@ -294,6 +298,40 @@ pub struct BROWSEINFOW {
     pub lParam: LPARAM,
     pub iImage: i32,
 }
+
+/// COM 的 16 字节 GUID 布局；手写它是因为安装器不依赖 windows-sys/windows crate，
+/// 写快捷方式只需要 ShellLink 与 PersistFile 两个接口。
+#[repr(C)]
+pub struct GUID {
+    pub data1: u32,
+    pub data2: u16,
+    pub data3: u16,
+    pub data4: [u8; 8],
+}
+
+/// {00021401-0000-0000-C000-000000000046} — Shell Link 组件类。
+pub const CLSID_SHELL_LINK: GUID = GUID {
+    data1: 0x0002_1401,
+    data2: 0,
+    data3: 0,
+    data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+/// {000214F9-0000-0000-C000-000000000046} — IShellLinkW（宽字符版本）。
+pub const IID_ISHELL_LINK_W: GUID = GUID {
+    data1: 0x0002_14F9,
+    data2: 0,
+    data3: 0,
+    data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+/// {0000010B-0000-0000-C000-000000000046} — IPersistFile，用来把链接保存成 .lnk 文件。
+pub const IID_IPERSIST_FILE: GUID = GUID {
+    data1: 0x0000_010B,
+    data2: 0,
+    data3: 0,
+    data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+/// CLSCTX_INPROC_SERVER：ShellLink 是进程内 COM 组件。
+pub const CLSCTX_INPROC_SERVER: u32 = 0x1;
 
 // ---------------------------------------------------------------------------
 // 系统 DLL 绑定
@@ -472,7 +510,15 @@ unsafe extern "system" {
     pub fn SHBrowseForFolderW(info: *mut BROWSEINFOW) -> *mut c_void;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, path: *mut u16) -> BOOL;
     pub fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+    pub fn CoUninitialize();
     pub fn CoTaskMemFree(ptr: *mut c_void);
+    pub fn CoCreateInstance(
+        rclsid: *const GUID,
+        outer: *mut c_void,
+        cls_context: u32,
+        riid: *const GUID,
+        out: *mut *mut c_void,
+    ) -> i32;
 
     pub fn GetDiskFreeSpaceExW(
         directory: *const u16,
@@ -517,7 +563,9 @@ unsafe extern "system" {
     ) -> i32;
     pub fn RegDeleteTreeW(key: HKEY, sub_key: *const u16) -> i32;
     pub fn RegDeleteKeyW(key: HKEY, sub_key: *const u16) -> i32;
+    pub fn RegDeleteValueW(key: HKEY, value_name: *const u16) -> i32;
     pub fn RegCloseKey(key: HKEY) -> i32;
+    pub fn SHChangeNotify(event: i32, flags: u32, item1: *const c_void, item2: *const c_void);
 }
 
 // ---------------------------------------------------------------------------

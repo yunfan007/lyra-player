@@ -1,7 +1,7 @@
+use std::ffi::c_void;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +29,19 @@ pub const PRODUCT_KEY: &str = "Software\\Lyra\\Lyra";
 pub const PRODUCT_PARENT_KEY: &str = "Software\\Lyra";
 /// 让 `Win+R`、`where Lyra.exe` 以及部分启动器能直接找到程序。
 pub const APP_PATH_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Lyra.exe";
+
+/// 音频文件关联：所有内置支持的音频后缀共用同一个 ProgID。
+/// 安装时写入 HKCU\Software\Classes，不需要管理员权限；卸载时按需清理。
+pub const PROGID_AUDIO: &str = "Lyra.AudioFile";
+pub const AUDIO_FILE_EXTENSIONS: [&str; 11] = [
+    "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "alac",
+];
+const CAPABILITIES_KEY: &str = "Software\\Lyra\\Capabilities";
+const REGISTERED_APPS_KEY: &str = "Software\\RegisteredApplications";
+const APPLICATIONS_KEY: &str = "Software\\Classes\\Applications\\Lyra.exe";
+/// 资源管理器的「打开方式」还额外读取 FileExts 下的候选项；同步写一份，
+/// 避免已有默认程序（UserChoice）的机器上右键看不到 Lyra。
+const FILE_EXTS_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts";
 
 /// 安装任务对外暴露的粗粒度阶段；UI 只根据它切换页面。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,6 +442,29 @@ pub fn launch_app(target: &Path) -> Result<(), String> {
     }
 }
 
+/// 打开 Windows「默认应用」设置页并定位到 Lyra。
+/// Windows 10/11 禁止程序直接改写已有 UserChoice，这是系统允许的唯一可靠入口：
+/// 用户点一次「设为默认值」后，系统会为全部已登记的音频后缀写入合法选择。
+pub fn open_default_apps() -> Result<(), String> {
+    let operation = wide("open");
+    let uri = wide("ms-settings:defaultapps?registeredAppUser=Lyra");
+    let result = unsafe {
+        ShellExecuteW(
+            0,
+            operation.as_ptr(),
+            uri.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as usize <= 32 {
+        Err("打开 Windows 默认应用设置失败。".into())
+    } else {
+        Ok(())
+    }
+}
+
 pub fn open_folder(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err("安装目录不存在。".into());
@@ -452,76 +488,121 @@ pub fn open_folder(path: &Path) -> Result<(), String> {
     }
 }
 
-/// 用 Windows 自带的 WScript.Shell 写 .lnk。
+/// ShellLink 的虚表布局（IUnknown + IShellLinkW 的 18 个方法）。
+/// 只声明实际会调用的槽位，其余保留 `usize` 占位以保持偏移正确。
+#[repr(C)]
+struct IShellLinkWVtbl {
+    query_interface:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+    add_ref: usize,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_path: usize,
+    get_id_list: usize,
+    set_id_list: usize,
+    get_description: usize,
+    set_description: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+    get_working_directory: usize,
+    set_working_directory: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+    get_arguments: usize,
+    set_arguments: usize,
+    get_hotkey: usize,
+    set_hotkey: usize,
+    get_show_cmd: usize,
+    set_show_cmd: usize,
+    get_icon_location: usize,
+    set_icon_location: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32,
+    set_relative_path: usize,
+    resolve: usize,
+    set_path: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+}
+
+/// IPersistFile 的虚表布局：只用到 QueryInterface / Release / Save。
+#[repr(C)]
+struct IPersistFileVtbl {
+    query_interface:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+    add_ref: usize,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_class_id: usize,
+    is_dirty: usize,
+    load: usize,
+    save: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32,
+    save_completed: usize,
+    get_cur_file: usize,
+}
+
+/// 直接用系统自带的 ShellLink COM 组件写 .lnk，不依赖 PowerShell / WScript。
 ///
-/// 为什么不自己解析 .lnk：二进制格式琐碎且容易随系统版本变化；这里只需要
-/// 目标、工作目录、图标和描述四项，PowerShell 一行就能稳定生成。
-/// 中文路径通过 `-EncodedCommand`（UTF-16LE + Base64）传入，避免控制台代码页问题。
+/// 之前用 `powershell.exe` 调 `WScript.Shell.CreateShortcut`；部分精简系统、
+/// 受限环境或禁用脚本宿主的机器上没有 PowerShell（或执行策略拦截），会让
+/// 快捷方式静默失败。这里改成进程内 COM：`CoInitializeEx` → `CoCreateInstance`，
+/// 设置目标/工作目录/图标/描述后通过 `IPersistFile::Save` 落盘。
 fn create_shortcut(lnk: &Path, target: &Path) -> Result<(), String> {
     if let Some(parent) = lnk.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建快捷方式目录失败：{e}"))?;
     }
     let exe = target.join("Lyra.exe");
-    let script = format!(
-        "$ws = New-Object -ComObject WScript.Shell\n$s = $ws.CreateShortcut('{}')\n$s.TargetPath = '{}'\n$s.WorkingDirectory = '{}'\n$s.IconLocation = '{},0'\n$s.Description = 'Lyra 本地音乐库'\n$s.Save()\n",
-        escape_ps(&lnk.to_string_lossy()),
-        escape_ps(&exe.to_string_lossy()),
-        escape_ps(&target.to_string_lossy()),
-        escape_ps(&exe.to_string_lossy())
-    );
-    let encoded = base64_utf16le(&script);
-    let status = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-EncodedCommand",
-            &encoded,
-        ])
-        .status()
-        .map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
-    if !status.success() {
-        return Err("创建快捷方式失败。".into());
-    }
-    Ok(())
-}
+    let exe_wide = wide(&exe.to_string_lossy());
+    let work_wide = wide(&target.to_string_lossy());
+    let desc_wide = wide("Lyra 本地音乐库");
+    let lnk_wide = wide(&lnk.to_string_lossy());
 
-/// PowerShell 单引号字符串里的转义规则：只需要把 `'` 双写。
-fn escape_ps(value: &str) -> String {
-    value.replace('\'', "''")
-}
+    unsafe {
+        let init = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+        // RPC_E_CHANGED_MODE 表示调用线程已经用另一种套间初始化过 COM，仍可继续创建进程内组件。
+        let changed_mode = init == RPC_E_CHANGED_MODE;
+        if init < 0 && !changed_mode {
+            return Err(format!("初始化 COM 失败：0x{:08X}", init as u32));
+        }
+        let need_uninit = init == 0 || init == 1;
 
-/// 手写 Base64，避免为了一个 2KB 的脚本引入新依赖。
-/// 输入先转 UTF-16LE：PowerShell 的 `-EncodedCommand` 只认这个编码。
-fn base64_utf16le(value: &str) -> String {
-    let utf16: Vec<u8> = value
-        .encode_utf16()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect();
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in utf16.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 63) as usize] as char
+        let mut outcome: Result<(), String> = Ok(());
+        let mut link: *mut c_void = std::ptr::null_mut();
+        let hr = CoCreateInstance(
+            &CLSID_SHELL_LINK,
+            std::ptr::null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_ISHELL_LINK_W,
+            &mut link,
+        );
+        if hr < 0 || link.is_null() {
+            outcome = Err(format!("创建 ShellLink 失败：0x{:08X}", hr as u32));
         } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 63) as usize] as char
-        } else {
-            '='
-        });
+            let vtbl = *(link as *mut *const IShellLinkWVtbl);
+            let mut step = ((*vtbl).set_path)(link, exe_wide.as_ptr());
+            if step >= 0 {
+                step = ((*vtbl).set_working_directory)(link, work_wide.as_ptr());
+            }
+            if step >= 0 {
+                step = ((*vtbl).set_icon_location)(link, exe_wide.as_ptr(), 0);
+            }
+            if step >= 0 {
+                step = ((*vtbl).set_description)(link, desc_wide.as_ptr());
+            }
+            if step < 0 {
+                outcome = Err(format!("写入快捷方式属性失败：0x{:08X}", step as u32));
+            } else {
+                let mut persist: *mut c_void = std::ptr::null_mut();
+                let hr = ((*vtbl).query_interface)(link, &IID_IPERSIST_FILE, &mut persist);
+                if hr < 0 || persist.is_null() {
+                    outcome = Err(format!("获取 IPersistFile 失败：0x{:08X}", hr as u32));
+                } else {
+                    let pvtbl = *(persist as *mut *const IPersistFileVtbl);
+                    let save = ((*pvtbl).save)(persist, lnk_wide.as_ptr(), 1);
+                    if save < 0 {
+                        outcome = Err(format!("保存快捷方式失败：0x{:08X}", save as u32));
+                    }
+                    ((*pvtbl).release)(persist);
+                }
+            }
+            ((*vtbl).release)(link);
+        }
+
+        if need_uninit {
+            CoUninitialize();
+        }
+        outcome
     }
-    out
 }
 
 /// 写一个 UTF-16 的 REG_SZ。`bytes` 必须包含结尾 NUL，否则控制面板会读到乱码。
@@ -972,12 +1053,160 @@ pub fn write_registry(target: &Path, bytes: u64) -> Result<(), String> {
     unsafe {
         RegCloseKey(app_path_key);
     }
-    app_path_result
+    app_path_result?;
+
+    write_file_associations(target)
 }
 
-/// 删除安装器写入的全部注册表项：卸载项、产品状态、App Paths。
+/// 把内置音频后缀绑定到 Lyra：ProgID、`Applications\Lyra.exe`、默认应用能力与逐后缀登记。
+/// 只写 HKCU；写完后广播 `SHCNE_ASSOCCHANGED` 让资源管理器立即刷新图标。
+fn write_file_associations(target: &Path) -> Result<(), String> {
+    let exe = target.join("Lyra.exe");
+    let exe_str = exe.to_string_lossy().to_string();
+    let icon = format!("{exe_str},0");
+    let command = format!("\"{exe_str}\" \"%1\"");
+
+    // ProgID：双击音频文件时 Shell 按这个键决定图标与打开命令
+    let progid_key = format!("Software\\Classes\\{PROGID_AUDIO}");
+    set_key_value(&progid_key, "", "Lyra 音频文件")?;
+    set_key_value(&format!("{progid_key}\\DefaultIcon"), "", &icon)?;
+    set_key_value(&format!("{progid_key}\\shell\\open\\command"), "", &command)?;
+
+    // 让「打开方式」和 `start` 能找到 Lyra，并声明支持的音频类型
+    set_key_value(
+        &format!("{APPLICATIONS_KEY}\\shell\\open\\command"),
+        "",
+        &command,
+    )?;
+    set_key_value(APPLICATIONS_KEY, "FriendlyAppName", "Lyra")?;
+    set_key_value(
+        &format!("{APPLICATIONS_KEY}\\DefaultIcon"),
+        "",
+        &icon,
+    )?;
+    let supported = format!("{APPLICATIONS_KEY}\\SupportedTypes");
+    for ext in AUDIO_FILE_EXTENSIONS {
+        set_key_value(&supported, &format!(".{ext}"), "")?;
+    }
+
+    // 逐后缀写入默认值与「用 Lyra 打开」候选；只动当前用户范围。
+    // 注意：Windows 10/11 的 UserChoice 优先级高于这里的默认值，且受哈希保护，
+    // 安装器不能伪造；如果用户以前选过别的默认播放器，需要用户到系统设置里确认一次，
+    // 这里会登记好候选与能力，并在界面提供「设为默认播放器」入口。
+    for ext in AUDIO_FILE_EXTENSIONS {
+        let cls = format!("Software\\Classes\\.{ext}");
+        set_key_value(&cls, "", PROGID_AUDIO)?;
+        set_key_value(&format!("{cls}\\OpenWithProgids"), PROGID_AUDIO, "")?;
+        let file_exts = format!("{FILE_EXTS_KEY}\\.{ext}\\OpenWithProgids");
+        set_key_value(&file_exts, PROGID_AUDIO, "")?;
+    }
+
+    // 默认应用（设置 → 应用 → 默认应用）里显示 Lyra 及其能力
+    set_key_value(CAPABILITIES_KEY, "ApplicationName", "Lyra")?;
+    set_key_value(
+        CAPABILITIES_KEY,
+        "ApplicationDescription",
+        "本地优先的离线音乐播放器",
+    )?;
+    set_key_value(CAPABILITIES_KEY, "ApplicationIcon", &icon)?;
+    let caps_files = format!("{CAPABILITIES_KEY}\\FileAssociations");
+    for ext in AUDIO_FILE_EXTENSIONS {
+        set_key_value(&caps_files, &format!(".{ext}"), PROGID_AUDIO)?;
+    }
+    set_key_value(REGISTERED_APPS_KEY, "Lyra", CAPABILITIES_KEY)?;
+
+    notify_association_changed();
+    Ok(())
+}
+
+/// 创建/打开一个 HKCU 子键并写一个字符串值，写完立刻关闭句柄。
+fn set_key_value(path: &str, name: &str, value: &str) -> Result<(), String> {
+    let key = create_reg_key(path)?;
+    let result = set_reg_string(key, name, value);
+    unsafe {
+        RegCloseKey(key);
+    }
+    result
+}
+
+/// 打开一个可写的 HKCU 子键；不存在返回 `Ok(None)`。
+fn open_reg_key_write(path: &str) -> Result<Option<HKEY>, String> {
+    let sub_key = wide(path);
+    let mut key: HKEY = 0;
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub_key.as_ptr(), 0, KEY_WRITE, &mut key) };
+    if rc == ERROR_FILE_NOT_FOUND {
+        Ok(None)
+    } else if rc != 0 {
+        Err(format!("RegOpenKeyExW({path}) = {rc}"))
+    } else {
+        Ok(Some(key))
+    }
+}
+
+/// 删掉某个键下的指定值；键或值不存在时静默忽略。
+fn delete_reg_value(path: &str, name: &str) {
+    if let Ok(Some(key)) = open_reg_key_write(path) {
+        let value_name = wide(name);
+        unsafe {
+            RegDeleteValueW(key, value_name.as_ptr());
+            RegCloseKey(key);
+        }
+    }
+}
+
+/// 广播关联变更，让资源管理器/桌面重新读取文件图标与「打开方式」。
+fn notify_association_changed() {
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+    }
+}
+
+/// 清理安装时写入的音频关联：
+/// - 每个后缀只删我们加的 `OpenWithProgids\Lyra.AudioFile` 与默认值（仅当它仍指向我们）；
+/// - 删掉 ProgID、`Applications\Lyra.exe`、Capabilities 与 RegisteredApplications 登记。
+fn unregister_file_associations() {
+    for ext in AUDIO_FILE_EXTENSIONS {
+        let cls = format!("Software\\Classes\\.{ext}");
+        delete_reg_value(&format!("{cls}\\OpenWithProgids"), PROGID_AUDIO);
+        delete_reg_value(
+            &format!("{FILE_EXTS_KEY}\\.{ext}\\OpenWithProgids"),
+            PROGID_AUDIO,
+        );
+        // 只有默认值仍指向 Lyra 时才清掉，避免误伤用户后来改成别的默认程序
+        if let Ok(Some(current)) = read_reg_string(&cls, "") {
+            if current.eq_ignore_ascii_case(PROGID_AUDIO) {
+                delete_reg_value(&cls, "");
+            }
+        }
+        let cls_wide = wide(&cls);
+        unsafe {
+            // 仅当键下已无子键/值时才真正删除，失败说明还有别的程序在用，保留
+            RegDeleteKeyW(HKEY_CURRENT_USER, cls_wide.as_ptr());
+        }
+    }
+    for path in [
+        format!("Software\\Classes\\{PROGID_AUDIO}"),
+        APPLICATIONS_KEY.to_string(),
+        CAPABILITIES_KEY.to_string(),
+    ] {
+        let sub_key = wide(&path);
+        unsafe {
+            RegDeleteTreeW(HKEY_CURRENT_USER, sub_key.as_ptr());
+        }
+    }
+    delete_reg_value(REGISTERED_APPS_KEY, "Lyra");
+    notify_association_changed();
+}
+
+/// 删除安装器写入的全部注册表项：卸载项、产品状态、App Paths 与音频文件关联。
 /// 卸载时只动 HKCU，用户不需要管理员权限。
 pub fn delete_registry_entries() {
+    unregister_file_associations();
     for path in [UNINSTALL_KEY, PRODUCT_KEY, APP_PATH_KEY] {
         let sub_key = wide(path);
         unsafe {
@@ -1043,3 +1272,4 @@ pub fn read_local_payload() -> Result<Payload, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     archive::read_payload(&exe).map_err(|e| e.to_string())
 }
+

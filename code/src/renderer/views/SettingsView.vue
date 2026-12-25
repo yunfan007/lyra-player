@@ -105,6 +105,10 @@ function toggleRightPanel(visible: boolean): void {
   void update({ rightPanel: visible })
 }
 
+async function openDefaultApps(): Promise<void> {
+  await window.lyra.app.openDefaultApps()
+}
+
 async function removeFolder(path: string): Promise<void> {
   const ok = await window.lyra.dialog.confirm({
     title: '移除扫描目录',
@@ -457,6 +461,18 @@ onMounted(async () => {
             <p v-if="library.unsupported.length > 40" class="section-desc" style="margin-top: -12px">
               表格只展开前 40 条，共 {{ library.unsupported.length }} 条。
             </p>
+
+            <div class="setting-row" style="margin-bottom: 16px">
+              <div class="setting-label">
+                <span class="name">默认音频播放器</span>
+                <span class="hint">
+                  安装版已登记 11 种音频格式的「打开方式」候选。Windows 会保留你以前选过的默认程序，需要到系统设置里确认一次。
+                </span>
+              </div>
+              <button class="btn-lyra btn-lyra--sm" @click="openDefaultApps">
+                <i class="bi bi-music-note-beamed"></i> 设为默认播放器
+              </button>
+            </div>
 
             <button class="btn-lyra btn-lyra--danger" @click="clearLibrary">清空曲库索引</button>
           </template>
