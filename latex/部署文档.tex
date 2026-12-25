@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{部署文档}
-\renewcommand{\LyraVersion}{1.3.0}
+\renewcommand{\LyraVersion}{1.4.0}
 
 \begin{document}
 
@@ -18,8 +18,8 @@
 \toprule
 形态 & 适合 \\
 \midrule
-安装版 \code{Lyra-1.3.0-Setup.exe} & 长期使用。Rust 原生安装器，开始菜单/桌面快捷方式，卸载走系统设置或安装目录的 \code{uninstall.exe}，数据在 \code{\%APPDATA\%\textbackslash lyra\textbackslash} \\
-便携版 \code{Lyra-1.3.0-portable-x64.zip} & U 盘、临时机器、带走即用。解压后数据在 exe 旁 \code{LyraData\textbackslash} \\
+安装版 \code{Lyra-1.4.0-Setup.exe} & 长期使用。Rust 原生安装器，开始菜单/桌面快捷方式，卸载走系统设置或安装目录的 \code{uninstall.exe}，数据在 \code{\%APPDATA\%\textbackslash lyra\textbackslash} \\
+便携版 \code{Lyra-1.4.0-portable-x64.zip} & U 盘、临时机器、带走即用。解压后数据在 exe 旁 \code{LyraData\textbackslash} \\
 绿色目录 \code{win-unpacked\textbackslash} & 开发和验收。双击 \code{Lyra.exe} 直接跑，但不属于正式分发形态 \\
 \bottomrule
 \end{tabularx}
@@ -59,9 +59,9 @@ npm run pack:win
 
 \begin{itemize}
   \item \code{release\textbackslash win-unpacked\textbackslash}：绿色目录，双击 \code{Lyra.exe} 直接跑（数据仍走默认用户目录）
-  \item \code{release\textbackslash Lyra-1.3.0-Setup.exe}：Rust 原生安装包，内含负载与 \code{uninstall.exe}
-  \item \code{release\textbackslash Lyra-1.3.0-portable-x64.exe}：便携版自解压单文件
-  \item \code{release\textbackslash Lyra-1.3.0-portable-x64.zip}：对外分发的便携包
+  \item \code{release\textbackslash Lyra-1.4.0-Setup.exe}：Rust 原生安装包，内含负载与 \code{uninstall.exe}
+  \item \code{release\textbackslash Lyra-1.4.0-portable-x64.exe}：便携版自解压单文件
+  \item \code{release\textbackslash Lyra-1.4.0-portable-x64.zip}：对外分发的便携包
 \end{itemize}
 
 \subsection{国内网络}
@@ -113,6 +113,7 @@ resources/
   \item 卸载默认保留用户数据（\code{deleteAppDataOnUninstall: false}），重装后曲库还在；彻底清理需手动删用户数据目录
   \item 未做代码签名：首次运行会弹 SmartScreen「未知发布者」，点「更多信息 → 仍要运行」即可
   \item 安装器不是一键安装：可以改目录，也有桌面与开始菜单快捷方式
+  \item 快捷方式由进程内 ShellLink COM（\code{IShellLinkW} + \code{IPersistFile}）直接生成，不调用 PowerShell、WScript 或任何外部脚本宿主，精简系统上也能工作
 \end{itemize}
 
 \section{便携版行为}
@@ -168,6 +169,7 @@ decoded/<extId>/     decoded cache written by extension format resolvers
   \item 放一个 \code{.ncm}，确认进「不支持的文件」、原因为加密容器，状态栏计数增加；TestMode 显示 C++ 嗅探器已加载。再导入并启用 \code{code/examples/extensions/lyra.ncm-decoder}，重新扫描：文件应正常入库、右栏「信息」显示「解码：NCM 解码器」，数据目录出现 \code{decoded\textbackslash lyra.ncm-decoder\textbackslash} 缓存；停用扩展后缓存被清掉。
   \item 打开「格式转码」，确认标题右侧是 \code{ffmpeg 就绪}。
   \item 放一个 \code{.mkv}，确认只出现在「不支持的文件」里，不进视频列表。
+  \item 装完后在资源管理器双击一个未入库的 \code{.mp3}，确认 Lyra 启动、文件入库并自动开始播放；Lyra 已开着时再双击另一个文件，确认复用当前窗口直接切歌；资源管理器里检查文件图标与右键「打开方式」是否出现 Lyra。
   \item 不带参数启动，确认左下角没有「测试模式」，按 \code{F12} 无反应，菜单里没有「开发者工具」。
   \item 把 \code{tools/Authority.example} 改名成 \code{Authority} 放到 exe 旁边，用 \code{Lyra.exe /TestMode} 启动，确认出现「测试模式」页、日志有内容、\code{导出报告} 能写出 JSON；测完删掉。
 \end{enumerate}
@@ -177,6 +179,10 @@ decoded/<extId>/     decoded cache written by extension format resolvers
 升级安装版时直接覆盖安装即可；用户数据在 \code{\%APPDATA\%}，不会被安装器清掉。便携版升级时替换 exe，保留 \code{LyraData}。
 
 安装器会把版本语义写进当前用户注册表：\code{HKCU\textbackslash Software\textbackslash Lyra\textbackslash Lyra} 保存 \code{Version}、\code{InstallLocation}、\code{PreviousVersion}、\code{InstallKind}、\code{InstallDate}、\code{LastUpdated}、\code{UpdateCount}；\code{HKCU\textbackslash Software\textbackslash Microsoft\textbackslash Windows\textbackslash CurrentVersion\textbackslash Uninstall\textbackslash Lyra} 供“应用和功能”读取，\code{App Paths\textbackslash Lyra.exe} 供“运行”对话框定位。下次启动安装包时，它会读取这些键：低版本升级、同版本修复、高版本拒绝降级，并默认沿用原安装目录。卸载会同时清掉这三处键。
+
+安装器还会登记当前用户的音频文件关联（同样只写 \code{HKCU}，不需要管理员权限）：\code{Software\textbackslash Classes\textbackslash Lyra.AudioFile}（ProgID、图标与 \code{"Lyra.exe" "\%1"} 打开命令）、\code{Software\textbackslash Classes\textbackslash Applications\textbackslash Lyra.exe}（「打开方式」候选、图标与支持类型）、每个音频后缀的默认值与 \code{OpenWithProgids}（同时镜像到 \code{Explorer\textbackslash FileExts\textbackslash .ext\textbackslash OpenWithProgids}，保证已有默认程序的机器右键「打开方式」也能看到 Lyra），以及 \code{Software\textbackslash Lyra\textbackslash Capabilities} 与 \code{Software\textbackslash RegisteredApplications}（「默认应用」里的能力登记）。写完会广播 \code{SHCNE\_ASSOCCHANGED} 让资源管理器刷新图标。卸载时逐后缀只删 Lyra 自己的 \code{OpenWithProgids} 值；只有默认值仍指向 \code{Lyra.AudioFile} 才清掉，不误伤用户后来改成的默认程序。
+
+\paragraph{为什么不能完全自动抢默认} Windows 10/11 对每个后缀的 \code{Explorer\textbackslash FileExts\textbackslash .ext\textbackslash UserChoice}（24H2 起还有 \code{UserChoiceLatest}）做哈希保护，优先级高于 \code{HKCU\textbackslash Software\textbackslash Classes\textbackslash .ext} 的默认值；程序无法伪造哈希，直接改写会被系统忽略或回滚。因此安装器负责把候选与能力登记完整，安装完成页提供「设为默认播放器」按钮，打开 \code{ms-settings:defaultapps?registeredAppUser=Lyra}；Lyra 的「设置 → 曲库」也提供同一入口，由用户在系统页确认一次。验收时应区分“从未设置过默认程序”（应直接生效）与“已有其他默认程序”（必须经系统页确认）。
 
 回滚前先备份整个用户数据目录。数据库的 \code{user\_version} 会随版本迁移；如果新版本做过 schema 升级，旧版本不保证能直接读回。最稳的回滚方式是“旧版程序 + 旧版数据目录”一起恢复。
 
@@ -196,37 +202,37 @@ Windows 会锁住正在运行的 exe 和 \code{better\_sqlite3.node}。升级/�
 
 \section{发布资产与校验}
 
-1.3.0 的两个对外资产：
+1.4.0 的两个对外资产：
 
 \begin{lstlisting}
-Lyra-1.3.0-Setup.exe
-Lyra-1.3.0-portable-x64.zip
+Lyra-1.4.0-Setup.exe
+Lyra-1.4.0-portable-x64.zip
 \end{lstlisting}
 
 具体的 SHA-256 与字节数在每次打包后由 \code{Get-FileHash} / \code{Get-Item} 生成，记录到 Release 说明；不要沿用旧版本的 hash。安装器内置应用负载，体积约 173 MB；便携 zip 约 111 MB。
 
-1.3.0 本次实测：
+1.4.0 本次实测：
 
 \begin{lstlisting}
-Lyra-1.3.0-Setup.exe
-  bytes    181,173,295
-  SHA-256  2AB4622F1E81192FF41D521FD849A90579E6AC8E4F148F199DE151C7387E090D
+Lyra-1.4.0-Setup.exe
+  bytes    181,117,040
+  SHA-256  1C8649623D00A11623FD52E2FDB582344E8BE52C8BA616A363BA959F01FE80B4
 
-Lyra-1.3.0-portable-x64.zip
-  bytes    116,782,913
-  SHA-256  413F94024799DD17BFB2C2E4D28F4F8E7AFC78FC67FE56E7B59409E6B9ED11CE
+Lyra-1.4.0-portable-x64.zip
+  bytes    116,785,166
+  SHA-256  B08110A0E7F6B59ACFD888E04A1A732991FEEFE92EA492541485B26675C61633
 \end{lstlisting}
 
 \begin{tabularx}{0.95\linewidth}{@{}lX@{}}
 \toprule
 文件 & 说明 \\
 \midrule
-\code{Lyra-1.3.0-Setup.exe} & Rust 原生安装版，含内置负载与卸载器 \\
-\code{Lyra-1.3.0-portable-x64.zip} & 便携包，内含 exe / README / LICENSE \\
+\code{Lyra-1.4.0-Setup.exe} & Rust 原生安装版，含内置负载与卸载器 \\
+\code{Lyra-1.4.0-portable-x64.zip} & 便携包，内含 exe / README / LICENSE \\
 \bottomrule
 \end{tabularx}
 
-发布页地址为 \href{https://github.com/yunfan007/lyra-player/releases/tag/v1.3.0}{GitHub Releases}，正式上传后生效；两个包都未签名，如果 SmartScreen 提示，属于预期行为，不是文件损坏。
+发布页地址为 \href{https://github.com/yunfan007/lyra-player/releases/tag/v1.4.0}{GitHub Releases}，正式上传后生效；两个包都未签名，如果 SmartScreen 提示，属于预期行为，不是文件损坏。
 
 \section{故障处理}
 

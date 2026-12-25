@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{使用指南}
-\renewcommand{\LyraVersion}{1.3.0}
+\renewcommand{\LyraVersion}{1.4.0}
 
 \begin{document}
 
@@ -27,6 +27,21 @@ Lyra 对源文件只读：不移动、不改名、不写入标签。所有曲库
 \end{lyratip}
 
 如果目录里混着无法直放的容器（例如 \code{mkv}、\code{avi}），它们会进入「不支持的文件」清单，而不是悄悄消失。处理方式见 \ref{sec:unsupported} 节。
+
+\subsection{双击音频直接开播}
+
+安装版会为 \code{mp3}、\code{flac}、\code{m4a}、\code{aac}、\code{ogg}、\code{oga}、\code{opus}、\code{wav}、\code{aiff}、\code{aif}、\code{alac} 登记当前用户的文件关联。在资源管理器双击这些文件（或把文件拖到 \code{Lyra.exe} 上、命令行传入路径），Lyra 会：
+
+\begin{enumerate}
+  \item 文件已在曲库里：直接播放；
+  \item 尚未入库：按与扫描相同的解析链读取标签（装了类型解析扩展的加密格式也会先解码）并写入曲库，再作为播放队列从第一首自动开始播放；
+  \item Lyra 已经在运行：复用现有窗口，把它叫到前台后播放新文件，不会启动第二个进程；
+  \item 打不开：底部弹出轻提示说明原因，不会静默失败。
+\end{enumerate}
+
+\begin{lyratip}[默认程序被系统“锁定”时]
+Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}）保存用户亲手选过的默认程序，并用哈希保护，安装器不能绕过它强改；因此如果以前把 \code{.mp3} 等格式设成了别的播放器，安装后系统仍会继续用旧的。Lyra 已在安装完成页和「设置 → 曲库 → 默认音频播放器」放了「设为默认播放器」按钮，点一次会打开系统「默认应用」页并定位到 Lyra，确认后 11 种音频格式统一切到 Lyra。也可以右键文件 →「打开方式」里选择 Lyra 并勾选「始终使用此应用」。
+\end{lyratip}
 
 \section{界面地图}
 

@@ -22,6 +22,12 @@ Lyra 不是“又一个网页套壳播放器”。它只做一件事：把你已
 
 ![Lyra 音乐库](docs/screenshots/01-library.png)
 
+## 1.4.0 更新
+
+- **双击音频直接开播**：资源管理器里双击 `.mp3` / `.flac` / `.m4a` / `.wav` 等音频文件（或把文件拖到 `Lyra.exe` 上、命令行传入路径），Lyra 启动后自动把文件入库并立即播放；曲库已在运行时则复用当前实例，窗口叫到前面并直接播放，不会开第二个进程
+- **安装器绑定音频格式**：Rust 安装器在安装/升级时写入当前用户的文件关联——`ProgID`（`Lyra.AudioFile`）、逐后缀默认值与「打开方式」候选（同时写入 `FileExts` 候选列表）、`Applications\Lyra.exe`，以及「默认应用」里的能力登记，全部落在 `HKCU`，无需管理员权限；Windows 10/11 会用哈希保护的 `UserChoice` 保留用户以前选过的默认程序，安装完成页和 Lyra 设置里都提供「设为默认播放器」一键进系统页确认。卸载时只清理确实属于 Lyra 的关联，不误伤用户后来改成的默认程序
+- **支持的文件**：mp3、flac、m4a、aac、ogg、oga、opus、wav、aiff、aif、alac；未入库的文件走与扫描相同的解析链，若装了对应类型解析扩展（如 NCM）同样可以解码后入库播放
+
 ## 1.3.0 更新
 
 - **扩展可以“接格式”了：文件类型解析器**。扩展用 `lyra.formats.register` 登记后缀与文件头魔数，扫描到对应文件时先由扩展解码成普通音视频，再交给官方解析器完成标签、封面、入库、播放与转码；解码结果按「路径 + 大小 + 修改时间 + 解析器」缓存到 `decoded\`，源文件一变自动失效
@@ -114,18 +120,18 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 ## 下载
 
-到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.3.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
+到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.4.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
 
 | 包 | 适合谁 |
 | --- | --- |
-| [`Lyra-1.3.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.3.0/Lyra-1.3.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式；版本、安装位置与上一版本写入 `HKCU`，下次安装自动识别升级/修复，卸载走系统设置。 |
-| [`Lyra-1.3.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.3.0/Lyra-1.3.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
+| [`Lyra-1.4.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.4.0/Lyra-1.4.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式；版本、安装位置与上一版本写入 `HKCU`，下次安装自动识别升级/修复，卸载走系统设置。 |
+| [`Lyra-1.4.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.4.0/Lyra-1.4.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
 
 两个包都**没有代码签名**。首次运行若被 SmartScreen 拦下，点“更多信息 → 仍要运行”。
 
 ### 三步开始
 
-1. 运行 `Lyra-1.3.0-Setup.exe`，或解压便携包后双击 exe
+1. 运行 `Lyra-1.4.0-Setup.exe`，或解压便携包后双击 exe
 2. 左侧「添加文件夹」，选你的音乐目录
 3. 双击任意一首
 
@@ -159,7 +165,7 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 | `docs/screenshots/` | README 与文档使用的界面截图 |
 | `code/examples/` | 可直接导入的 Lys 示例扩展 |
 | `assets/` | 图标、托盘图与品牌资源 |
-| `release/` | 1.3.0 安装包与便携包 |
+| `release/` | 1.4.0 安装包与便携包 |
 
 ## 文档
 
