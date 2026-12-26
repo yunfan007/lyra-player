@@ -3,7 +3,7 @@
   "name": "睡眠定时器",
   "version": "1.0.0",
   "description": "在「工具」菜单加一条命令：45 分钟后自动暂停播放。",
-  "author": "Lyra",
+  "author": "Dfrisc 俱乐部科技工作团",
   "apiVersion": 2,
   "main": "main.lys",
   "permissions": ["player:control", "ui:command"]

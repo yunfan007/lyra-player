@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{编译指南}
-\renewcommand{\LyraVersion}{1.4.0}
+\renewcommand{\LyraVersion}{1.6.0}
 
 \begin{document}
 
@@ -90,7 +90,7 @@ npm run dev
 \begin{itemize}
   \item 源码入口：\code{src/main/index.ts}、\code{src/preload/*}、\code{src/renderer/index.html}
   \item 构建产物：\code{out/}，不要手改，每次 \code{dev} / \code{build} 都会覆盖
-  \item 开发时 \code{process.cwd()} 就是仓库根，TestMode 会在这里找 \code{Authority}
+  \item 开发时 \code{process.cwd()} 是运行 \code{npm run dev} 的 \code{code/} 目录，TestMode 会在这里找 \code{Authority}；可用 \code{pwsh -NoProfile -File tools/create-testmode.ps1 -Mode Dev} 生成并启动
   \item 调试入口只有 TestMode；\code{F12}、\code{Ctrl+Shift+I} 和远程调试端口都被关掉
 \end{itemize}
 
@@ -188,7 +188,8 @@ portable:
 \code{src/ui.rs} & 主题、字体、owner-draw 按钮、进度条、步骤点 \\
 \code{src/win32.rs} & 手写 Win32 FFI，不引入 \code{windows} crate \\
 \code{src/bin/uninstall.rs} & 独立卸载器 \\
-\code{src/bin/pack.rs} & 把应用目录压进安装器 \\
+\code{src/pack.rs} & 打包逻辑库模块，\code{lyra-pack} 与 \code{lyra-setup --pack} 共用 \\
+\code{src/bin/pack.rs} & 独立 \code{lyra-pack.exe} 入口 \\
 \bottomrule
 \end{tabularx}
 
@@ -221,11 +222,21 @@ portable:
 静默模式适合自动化验收：
 
 \begin{lstlisting}
-release\Lyra-1.4.0-Setup.exe /S /D=C:\Tools\Lyra
+release\Lyra-1.6.0-Setup.exe /S /D=C:\Tools\Lyra
 C:\Tools\Lyra\uninstall.exe /S
 \end{lstlisting}
 
 结果写入 \code{\%TEMP\%\textbackslash LyraSetup.log}；安装失败时退出码为 1。安装编排、回滚与静默参数在 \code{installer/src/install.rs} 与 \code{main.rs} 中。
+
+安装器本体还提供不进入 GUI 的命令行入口：
+
+\begin{lstlisting}
+release\Lyra-1.6.0-Setup.exe --version
+release\Lyra-1.6.0-Setup.exe --help
+release\Lyra-1.6.0-Setup.exe --pack --base <setup.exe> --payload <应用目录> --uninstaller <uninstall.exe> --output <输出.exe>
+\end{lstlisting}
+
+\code{--version} 输出 \code{Lyra Setup 1.6.0} 后以退出码 0 结束；\code{--help} 列出全部参数；\code{--pack} 与独立的 \code{lyra-pack.exe} 参数一致，把应用目录写入安装器负载。安装器是 GUI 子系统程序，在 PowerShell 里直接调用会异步返回且不经过管道输出；需要捕获输出时用重定向（如 \code{Start-Process -RedirectStandardOutput}）或在 \code{cmd /c} 下运行。
 
 \section{C++ 原生模块}
 
@@ -431,9 +442,9 @@ npm run pack:win
 \section{产物自检}
 
 \begin{lstlisting}
-Get-Item release\Lyra-1.4.0-Setup.exe, release\Lyra-1.4.0-portable-x64.zip |
+Get-Item release\Lyra-1.6.0-Setup.exe, release\Lyra-1.6.0-portable-x64.zip |
   Select-Object Name, Length
-Get-FileHash release\Lyra-1.4.0-Setup.exe, release\Lyra-1.4.0-portable-x64.zip -Algorithm SHA256
+Get-FileHash release\Lyra-1.6.0-Setup.exe, release\Lyra-1.6.0-portable-x64.zip -Algorithm SHA256
 \end{lstlisting}
 
 便携版发行包不是裸 exe，而是把便携版 exe、README 和 LICENSE 打成一个 zip：
@@ -441,9 +452,9 @@ Get-FileHash release\Lyra-1.4.0-Setup.exe, release\Lyra-1.4.0-portable-x64.zip -
 \begin{lstlisting}
 $stage = 'release\portable-staging'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-Copy-Item release\Lyra-1.4.0-portable-x64.exe $stage
+Copy-Item release\Lyra-1.6.0-portable-x64.exe $stage
 Copy-Item README.md, LICENSE.md $stage
-Compress-Archive -Path "$stage\*" -DestinationPath release\Lyra-1.4.0-portable-x64.zip -Force
+Compress-Archive -Path "$stage\*" -DestinationPath release\Lyra-1.6.0-portable-x64.zip -Force
 Remove-Item -Recurse -Force $stage
 \end{lstlisting}
 
@@ -458,7 +469,7 @@ node -e "const a=require('@electron/asar');const p='release/win-unpacked/resourc
 安装版冒烟：
 
 \begin{enumerate}
-  \item 双击 \code{Lyra-1.4.0-Setup.exe}，选一个带空格和中文的目录，确认能装完；
+  \item 双击 \code{Lyra-1.6.0-Setup.exe}，选一个带空格和中文的目录，确认能装完；
   \item 启动后看任务栏与开始菜单图标是否为新图标；
   \item 关闭窗口应收进托盘（默认 \code{closeToTray} 开），托盘右键能退出；
   \item 设置页能看到版本号与安装路径；TestMode 能显示 C++ 嗅探器已加载；
@@ -468,7 +479,7 @@ node -e "const a=require('@electron/asar');const p='release/win-unpacked/resourc
 安装器也可以先跑静默冒烟，不弹窗：
 
 \begin{lstlisting}
-release\Lyra-1.4.0-Setup.exe /S /D=$env:TEMP\LyraSmoke
+release\Lyra-1.6.0-Setup.exe /S /D=$env:TEMP\LyraSmoke
 Get-Content $env:TEMP\LyraSetup.log -Tail 5
 $env:TEMP\LyraSmoke\uninstall.exe /S
 \end{lstlisting}
@@ -522,16 +533,16 @@ $env:TEMP\LyraSmoke\uninstall.exe /S
 
 \begin{lstlisting}
 cd latex
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "使用指南.tex"
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "编译指南.tex"
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "部署文档.tex"
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../docs/pdf "扩展开发指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../release/docs "使用指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../release/docs "编译指南.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../release/docs "部署文档.tex"
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error --output-directory=../release/docs "扩展开发指南.tex"
 \end{lstlisting}
 
 每份跑两遍，第二遍才会把目录、页码和 \code{LastPage} 交叉引用补齐。新增文档不需要改脚本：把 \code{.tex} 放进 \code{latex/} 就会被自动收进去。
 
-注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../docs/pdf'}。编译目录必须是 \code{latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../docs/screenshots} 和 \code{../assets}。
+注意 \code{--output-directory} 是两个短横线；写成单横线会被 XeTeX 当成输入文件名，日志里出现 \code{I can't find file '../docs/pdf'}。编译目录必须是 \code{latex/}，否则 \code{\textbackslash graphicspath} 找不到 \code{../assets}。
 
-如果只想检查版式，不要加 \code{-quiet}：它会把真正的 LaTeX 错误一起吞掉，只剩 MiKTeX 的更新提示。排错时直接看 \code{docs/pdf/*.log} 里的第一个 \code{!} 或 \code{Missing \$ inserted}。
+如果只想检查版式，不要加 \code{-quiet}：它会把真正的 LaTeX 错误一起吞掉，只剩 MiKTeX 的更新提示。排错时直接看 \code{release/docs/*.log} 里的第一个 \code{!} 或 \code{Missing \$ inserted}。
 
 \end{document}

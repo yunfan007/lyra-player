@@ -48,6 +48,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     template: '{artist}/{album}/{track} {title}',
     conflict: 'skip'
   },
+  sourceDownloadDir: '',
   spectrogram: true
 }
 

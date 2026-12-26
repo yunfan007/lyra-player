@@ -217,7 +217,11 @@ onMounted(async () => {
   // 先把事件订阅和快捷键挂上：后面任何一个服务起不来，界面也不至于变成只读的截图
   offs.push(window.lyra.library.onProgress((progress) => library.applyProgress(progress)))
   offs.push(window.lyra.ui.onCommand(handleUiCommand))
-  offs.push(window.lyra.ui.onToast((text) => ui.toast(text)))
+  offs.push(
+    window.lyra.ui.onToast((payload) =>
+      ui.toast(payload.text, payload.level === 'ok' ? 'normal' : payload.level)
+    )
+  )
   offs.push(
     window.lyra.app.onOpenFilesAvailable(() => {
       if (appReady) void drainOpenFiles()

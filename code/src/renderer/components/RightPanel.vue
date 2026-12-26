@@ -12,6 +12,7 @@ import { usePlayerStore } from '../stores/player'
 import { useSettingsStore } from '../stores/settings'
 import { useLibraryStore } from '../stores/library'
 import { useUiStore } from '../stores/ui'
+import { useExtensionStore } from '../stores/extensions'
 import { EQ_FREQUENCIES, EQ_PRESETS, eqPresetLabel } from '@shared/constants'
 import { coverUrl, formatBitrate, formatDuration, formatSize } from '@shared/media'
 import Spectrum from './Spectrum.vue'
@@ -21,6 +22,7 @@ const player = usePlayerStore()
 const settings = useSettingsStore()
 const library = useLibraryStore()
 const ui = useUiStore()
+const extensions = useExtensionStore()
 
 const tabs = [
   { key: 'lyrics', label: '歌词' },
@@ -34,7 +36,11 @@ const active = defineModel<string>('tab', { default: 'lyrics' })
 const cover = computed(() => coverUrl(player.current?.coverHash ?? player.current?.posterHash))
 const analyser = computed(() => player.getEngine()?.getAnalyser() ?? null)
 
-const presets = Object.keys(EQ_PRESETS)
+/** 内置预设 + 扩展注册的预设；扩展键形如 ext:<extId>:<id>，直接存进 settings.eqPreset */
+const presetOptions = computed(() => [
+  ...Object.keys(EQ_PRESETS).map((name) => ({ value: name, label: eqPresetLabel(name) })),
+  ...extensions.eqPresets.map((preset) => ({ value: preset.key, label: `${preset.name} · 扩展` }))
+])
 
 /** 手动拖任一频段就切到「自定义」，避免界面还显示某个预设名却已不是预设曲线。 */
 function setBand(index: number, event: Event): void {
@@ -46,10 +52,16 @@ function setBand(index: number, event: Event): void {
 }
 
 function applyPreset(name: string): void {
-  const bands = EQ_PRESETS[name]
-  if (!bands) return
-  void settings.update({ eqBands: [...bands], eqPreset: name })
+  if (name === 'custom') return
+  const builtin = EQ_PRESETS[name]
+  const custom = builtin ? null : extensions.eqPresets.find((preset) => preset.key === name)
+  if (!builtin && !custom) return
+  const bands = [...(builtin ?? custom!.bands)]
+  const preamp = custom ? custom.preamp : null
+  if (preamp === null) void settings.update({ eqBands: bands, eqPreset: name })
+  else void settings.update({ eqBands: bands, eqPreset: name, eqGain: preamp })
   bands.forEach((gain, index) => player.getEngine()?.setBand(index, gain))
+  if (preamp !== null) player.getEngine()?.setPreamp(preamp)
 }
 
 function setPreamp(event: Event): void {
@@ -190,7 +202,14 @@ function queueMenu(event: MouseEvent, trackId: number, index: number): void {
               @change="applyPreset(($event.target as HTMLSelectElement).value)"
             >
               <option value="custom">自定义</option>
-              <option v-for="name in presets" :key="name" :value="name">{{ eqPresetLabel(name) }}</option>
+              <option v-for="item in presetOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+              <option
+                v-if="settings.data.eqPreset !== 'custom' && !presetOptions.some((item) => item.value === settings.data.eqPreset)"
+                :value="settings.data.eqPreset"
+                disabled
+              >
+                已移除的预设
+              </option>
             </select>
           </div>
 

@@ -11,6 +11,10 @@ import type {
   Playlist,
   ScanFolder,
   ScanProgress,
+  SourceDownloadJob,
+  SourceSearchResult,
+  SourceTrackResult,
+  SourcesInfo,
   Track,
   TrackPage,
   TrackQuery,
@@ -28,6 +32,11 @@ import type {
   TestModeStatus
 } from '@shared/testmode'
 import type { LyricsWindowStatus } from './lyrics-api'
+
+export interface ExtensionToastPayload {
+  text: string
+  level: 'normal' | 'ok' | 'warn' | 'error'
+}
 
 export interface FolderNode {
   path: string
@@ -118,7 +127,20 @@ export interface LyraApi {
     reload(id: string): Promise<ExtensionInfo[]>
     remove(id: string): Promise<ExtensionInfo[]>
     openDir(): Promise<boolean>
+    /** 运行扩展注册的曲目右键命令；只传曲目只读快照 */
+    runTrackCommand(extId: string, commandId: string, track: Record<string, unknown>): Promise<boolean>
     onChange(cb: (list: ExtensionInfo[]) => void): () => void
+  }
+  /** 扩展音源：搜索、解析下载并入库、任务进度与目录设置 */
+  sources: {
+    info(): Promise<SourcesInfo>
+    search(providerKey: string, keyword: string, offset?: number, limit?: number): Promise<SourceSearchResult>
+    download(providerKey: string, item: SourceTrackResult): Promise<SourceDownloadJob>
+    jobs(): Promise<SourceDownloadJob[]>
+    cancel(id: string): Promise<boolean>
+    clearFinished(): Promise<SourceDownloadJob[]>
+    openDir(): Promise<boolean>
+    onProgress(cb: (job: SourceDownloadJob) => void): () => void
   }
   lyrics: {
     read(trackId: number): Promise<string | null>
@@ -154,12 +176,12 @@ export interface LyraApi {
   }
   player: {
     reportState(snapshot: PlayerSnapshot): void
-    onCommand(cb: (action: string, value?: number) => void): () => void
+    onCommand(cb: (action: string, value?: unknown) => void): () => void
   }
   ui: {
     onCommand(cb: (command: UiCommand) => void): () => void
     /** 脚本扩展发起的轻提示 */
-    onToast(cb: (text: string) => void): () => void
+    onToast(cb: (payload: ExtensionToastPayload) => void): () => void
   }
   win: {
     minimize(): void

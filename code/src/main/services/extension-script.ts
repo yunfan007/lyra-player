@@ -5,6 +5,7 @@ import {
   compile,
   isScriptFunction,
   toLys,
+  toHost,
   type HostBindings,
   type LysCallable,
   type LysValue,
@@ -24,21 +25,47 @@ import * as byteOps from './byte-ops'
  */
 
 /** 宿主能力回调。ExtensionHost 实现它，ExtensionScript 只依赖这个接口。 */
+export interface SourceSpecFromScript {
+  id: string
+  name: string
+  description: string
+  search: LysCallable
+  resolve: LysCallable
+}
+
+export interface EqPresetFromScript {
+  id: string
+  name: string
+  bands: number[]
+  preamp: number
+}
+
 export interface ScriptHooks {
   hasPermission: (permission: ExtensionPermission) => boolean
   log: (text: string) => void
   playerState: () => PlayerSnapshot
-  control: (action: string, arg?: number) => void
+  /** value 由动作决定：seek 用毫秒数，volume 用 0..1，mute 用布尔值，mode 用模式字符串，曲目用 id */
+  control: (action: string, value?: unknown) => void
   search: (query: Record<string, unknown>) => unknown
   favorite: (trackId: number, value: boolean) => unknown
   registerCommand: (id: string, title: string, run: LysCallable) => void
-  toast: (text: string) => void
+  toast: (text: string, level?: 'normal' | 'ok' | 'warn' | 'error') => void
   registerTheme: (id: string, name: string, tokens: Record<string, string>) => void
   setLyricsProvider: (fn: LysCallable) => void
   addTimer: (ms: number, callback: LysCallable, repeat: boolean) => number
   cancelTimer: (id: number) => void
   /** 登记一个文件类型解析器；ExtensionHost 负责把它放进全局注册表并绑定调用入口 */
   registerFormat: (format: Omit<FormatRegistration, 'extId' | 'invoke'> & { resolve: LysCallable }) => void
+  /** 登记音源提供者；ExtensionHost 负责把两个入口接到全局 SourceRegistry */
+  registerSource: (source: SourceSpecFromScript) => void
+  /** 登记均衡器预设；ExtensionHost 负责放进预设列表并通知界面刷新 */
+  registerEqPreset: (preset: EqPresetFromScript) => void
+  /** 登记曲目右键命令；run 保存在 ExtensionScript 的私有表里，宿主只拿到展示信息 */
+  registerTrackCommand: (id: string, title: string) => void
+  storageGet: (key: string) => unknown
+  storageSet: (key: string, value: unknown) => void
+  storageRemove: (key: string) => boolean
+  storageKeys: () => string[]
 }
 
 /** 允许订阅的播放事件 */
@@ -85,6 +112,8 @@ function asCallable(value: unknown): LysCallable | null {
 export class ExtensionScript {
   private interpreter: Interpreter | null = null
   private readonly commands = new Map<string, LysCallable>()
+  /** 曲目右键命令单独一张表：和工具栏命令共享 id 命名空间之外的东西，避免互相覆盖 */
+  private readonly trackCommands = new Map<string, LysCallable>()
   private lyrics: LysCallable | null = null
   private readonly playerListeners = new Map<string, LysCallable[]>()
   private readonly libraryListeners = new Map<string, LysCallable[]>()
@@ -92,6 +121,9 @@ export class ExtensionScript {
   private byteUsed = 0
   /** 扩展已注册的解析器 id，用于拒绝同一扩展内重复登记 */
   private readonly formatIds = new Set<string>()
+  /** 已注册的音源 id 与 EQ 预设 id，限制数量并拒绝重复 */
+  private readonly sourceIds = new Set<string>()
+  private readonly eqPresetIds = new Set<string>()
 
   constructor(private readonly hooks: ScriptHooks) {}
 
@@ -126,6 +158,26 @@ export class ExtensionScript {
     const fn = this.commands.get(id)
     if (!fn) throw new Error(`命令 ${id} 没有对应的处理函数`)
     this.invoke(fn, [])
+  }
+
+  /** 执行曲目右键命令；track 由宿主构造为只读快照，脚本拿到的是普通 Lys 映射 */
+  runTrackCommand(id: string, track: Record<string, unknown>): void {
+    const fn = this.trackCommands.get(id)
+    if (!fn) throw new Error(`曲目命令 ${id} 没有对应的处理函数`)
+    this.invoke(fn, [toLys(track)])
+  }
+
+  /**
+   * 调用音源提供者的 search / resolve。返回值经 toHost 转成宿主普通对象，
+   * 里面的 parse 仍是 Lys 函数对象，由宿主在拿到网络响应后通过 invokeCallable 回调。
+   */
+  invokeSource(fn: LysCallable, arg: unknown): unknown {
+    return toHost(this.invoke(fn, [toLys(arg)]))
+  }
+
+  /** 调用音源描述符里的 parse 回调 */
+  invokeSourceCallable(fn: LysCallable, arg: unknown): unknown {
+    return toHost(this.invoke(fn, [toLys(arg)]))
   }
 
   requestLyrics(meta: { title: string; artist: string; album: string; durationMs: number }): string | null {
@@ -249,6 +301,47 @@ export class ExtensionScript {
           hooks.control('seek', ms)
           return true
         },
+        /** 音量 0..1；传数字后立刻生效，静音状态同时解除，符合普通播放器的直觉 */
+        volume: (value) => {
+          requirePermission(hooks, 'player:control')
+          if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('volume 需要 0..1 的数字')
+          hooks.control('volume', Math.min(1, Math.max(0, value)))
+          return true
+        },
+        /** 静音开关；传 true 静音，传 false 恢复 */
+        mute: (value) => {
+          requirePermission(hooks, 'player:control')
+          hooks.control('mute', value === true)
+          return true
+        },
+        /** 队列模式：sequential / repeat-all / repeat-one / shuffle */
+        mode: (value) => {
+          requirePermission(hooks, 'player:control')
+          const mode = asText(value).trim()
+          if (!['sequential', 'repeat-all', 'repeat-one', 'shuffle'].includes(mode)) {
+            throw new Error('mode 只支持 sequential / repeat-all / repeat-one / shuffle')
+          }
+          hooks.control('mode', mode)
+          return true
+        },
+        /** 把曲库中的某首曲目插到当前队列末尾（next=true 时插到下一首） */
+        enqueue: (trackId, next) => {
+          requirePermission(hooks, 'player:control')
+          if (typeof trackId !== 'number' || !Number.isInteger(trackId) || trackId <= 0) {
+            throw new Error('enqueue 需要曲库里的曲目 id')
+          }
+          hooks.control(next === true ? 'enqueue-next' : 'enqueue', trackId)
+          return true
+        },
+        /** 从曲库按 id 找到曲目并立即播放 */
+        playTrack: (trackId) => {
+          requirePermission(hooks, 'player:control')
+          if (typeof trackId !== 'number' || !Number.isInteger(trackId) || trackId <= 0) {
+            throw new Error('playTrack 需要曲库里的曲目 id')
+          }
+          hooks.control('play-track', trackId)
+          return true
+        },
         // 播放事件：track（切歌）/ play / pause / state（任意状态更新，约 500ms 一次）
         on: (event, fn) => {
           requirePermission(hooks, 'player:events')
@@ -293,9 +386,31 @@ export class ExtensionScript {
           hooks.registerCommand(key, label, fn)
           return true
         },
-        toast: (text) => {
+        toast: (text, level) => {
           requirePermission(hooks, 'ui:command')
-          hooks.toast(asText(text))
+          const safe = level === 'error' || level === 'warn' || level === 'ok' ? level : 'normal'
+          hooks.toast(asText(text), safe)
+          return true
+        },
+        /**
+         * 注册一条曲目右键菜单命令；回调收到 { id, title, artist, album, durationMs, codec } 快照，
+         * 不包含文件路径与任何磁盘信息，避免扩展借菜单读取用户目录结构。
+         */
+        trackCommand: (id, title, run) => {
+          requirePermission(hooks, 'ui:track')
+          const fn = asCallable(run)
+          if (!fn) throw new Error('ui.trackCommand 的第三个参数必须是函数')
+          const key = asText(id).trim()
+          const label = asText(title).trim().slice(0, 64)
+          if (!/^[a-z0-9][a-z0-9._-]{0,31}$/i.test(key)) {
+            throw new Error('ui.trackCommand 的 id 只能包含字母、数字、点、下划线和连字符（1..32 字符）')
+          }
+          if (!label) throw new Error('ui.trackCommand 需要标题')
+          if (!this.trackCommands.has(key) && this.trackCommands.size >= 40) {
+            throw new Error('每个扩展最多注册 40 条曲目菜单命令')
+          }
+          this.trackCommands.set(key, fn)
+          hooks.registerTrackCommand(key, label)
           return true
         }
       },
@@ -373,6 +488,75 @@ export class ExtensionScript {
           hooks.registerFormat({ id, name, extensions, magic, priority, resolve })
           return true
         }
+      },
+      // --- 音源提供者：搜索/解析交给宿主代发，扩展只写解析与转换 ---------------
+      sources: {
+        register: (spec) => {
+          requirePermission(hooks, 'source:provide')
+          const raw = asRecord(spec)
+          const id = asText(raw.id).trim()
+          if (!/^[a-z0-9][a-z0-9._-]{0,31}$/i.test(id)) {
+            throw new Error('sources.register 的 id 只能包含字母、数字、点、下划线和连字符（1..32 字符）')
+          }
+          if (this.sourceIds.has(id)) throw new Error(`本扩展已经注册过音源 id「${id}」`)
+          if (this.sourceIds.size >= 8) throw new Error('每个扩展最多注册 8 个音源提供者')
+          const name = asText(raw.name).trim().slice(0, 64) || id
+          const description = asText(raw.description).trim().slice(0, 300)
+          const search = asCallable(raw.search)
+          if (!search) throw new Error('sources.register 需要 search 函数')
+          const resolve = asCallable(raw.resolve)
+          if (!resolve) throw new Error('sources.register 需要 resolve 函数')
+          this.sourceIds.add(id)
+          hooks.registerSource({ id, name, description, search, resolve })
+          return true
+        }
+      },
+      // --- 均衡器预设：10 段固定频段，每段 -12..12 dB ---------------------------
+      eq: {
+        register: (spec) => {
+          requirePermission(hooks, 'audio:eq')
+          const raw = asRecord(spec)
+          const id = asText(raw.id).trim()
+          if (!/^[a-z0-9][a-z0-9._-]{0,31}$/i.test(id)) {
+            throw new Error('eq.register 的 id 只能包含字母、数字、点、下划线和连字符（1..32 字符）')
+          }
+          if (this.eqPresetIds.has(id)) throw new Error(`本扩展已经注册过均衡器预设「${id}」`)
+          if (this.eqPresetIds.size >= 16) throw new Error('每个扩展最多注册 16 个均衡器预设')
+          const name = asText(raw.name).trim().slice(0, 48) || id
+          const rawBands = Array.isArray(raw.bands) ? raw.bands : []
+          if (rawBands.length !== 10) throw new Error('eq.register 的 bands 必须是长度 10 的列表（对应 10 段频段）')
+          const bands: number[] = []
+          for (const item of rawBands) {
+            if (typeof item !== 'number' || !Number.isFinite(item) || item < -12 || item > 12) {
+              throw new Error('eq.register 的每个频段增益必须是 -12..12 之间的数字')
+            }
+            bands.push(Math.round(item * 10) / 10)
+          }
+          let preamp = 0
+          if (raw.preamp !== undefined && raw.preamp !== null) {
+            if (typeof raw.preamp !== 'number' || !Number.isFinite(raw.preamp)) {
+              throw new Error('eq.register 的 preamp 必须是数字')
+            }
+            preamp = Math.min(12, Math.max(-12, Math.round(raw.preamp * 10) / 10))
+          }
+          this.eqPresetIds.add(id)
+          hooks.registerEqPreset({ id, name, bands, preamp })
+          return true
+        }
+      },
+      // --- 扩展私有持久化：每扩展独立文件，无需额外权限 ------------------------
+      // 注意：写入方法叫 put 而不是 set，因为 `set` 是 Lys 的关键字，无法用点号访问 obj.set(...)
+      storage: {
+        get: (key, fallback) => {
+          const value = hooks.storageGet(storageKey(key))
+          return value === undefined ? (fallback === undefined ? null : fallback) : value
+        },
+        put: (key, value) => {
+          hooks.storageSet(storageKey(key), value)
+          return true
+        },
+        remove: (key) => hooks.storageRemove(storageKey(key)),
+        keys: () => hooks.storageKeys()
       },
       // --- 字节工具：纯函数，无权限门槛，单次调用累计 512 MB 上限 ----------------
       bytes: {
@@ -511,4 +695,12 @@ export class ExtensionScript {
 function clampTimer(ms: unknown): number {
   const value = typeof ms === 'number' && Number.isFinite(ms) ? ms : MIN_TIMER
   return Math.min(MAX_TIMER, Math.max(MIN_TIMER, Math.round(value)))
+}
+
+/** 私有存储键校验：拒绝空键、超长键与 __proto__ 一类会污染对象的键 */
+function storageKey(raw: unknown): string {
+  if (typeof raw !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(raw)) {
+    throw new Error('storage 的键只能由 1-64 位字母、数字、点、下划线、连字符组成')
+  }
+  return raw
 }

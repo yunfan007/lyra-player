@@ -83,10 +83,27 @@ const api: LyraApi = {
     reload: (id: string) => ipcRenderer.invoke(CH.extensionsReload, id),
     remove: (id: string) => ipcRenderer.invoke(CH.extensionsRemove, id),
     openDir: () => ipcRenderer.invoke(CH.extensionsOpenDir),
+    runTrackCommand: (extId: string, commandId: string, track: Record<string, unknown>) =>
+      ipcRenderer.invoke(CH.extensionsRunTrackCommand, extId, commandId, track),
     onChange: (cb) => {
       const handler = (_e: unknown, payload: unknown): void => cb(payload as Parameters<typeof cb>[0])
       ipcRenderer.on(CH.extensionsChanged, handler)
       return () => ipcRenderer.off(CH.extensionsChanged, handler)
+    }
+  },
+  sources: {
+    info: () => ipcRenderer.invoke(CH.sourcesInfo),
+    search: (providerKey: string, keyword: string, offset?: number, limit?: number) =>
+      ipcRenderer.invoke(CH.sourcesSearch, providerKey, keyword, offset, limit),
+    download: (providerKey: string, item) => ipcRenderer.invoke(CH.sourcesDownload, providerKey, item),
+    jobs: () => ipcRenderer.invoke(CH.sourcesJobs),
+    cancel: (id: string) => ipcRenderer.invoke(CH.sourcesCancel, id),
+    clearFinished: () => ipcRenderer.invoke(CH.sourcesClear),
+    openDir: () => ipcRenderer.invoke(CH.sourcesOpenDir),
+    onProgress: (cb) => {
+      const handler = (_e: unknown, payload: unknown): void => cb(payload as Parameters<typeof cb>[0])
+      ipcRenderer.on(CH.sourcesProgress, handler)
+      return () => ipcRenderer.off(CH.sourcesProgress, handler)
     }
   },
   lyrics: {
@@ -123,7 +140,7 @@ const api: LyraApi = {
     // 播放快照是单向高频通知：主进程据此更新托盘、菜单、任务栏标题与媒体面板。
     reportState: (snapshot: PlayerSnapshot) => ipcRenderer.send(CH.playerState, snapshot),
     onCommand: (cb) => {
-      const handler = (_e: unknown, payload: { action: string; value?: number }): void =>
+      const handler = (_e: unknown, payload: { action: string; value?: unknown }): void =>
         cb(payload.action, payload.value)
       ipcRenderer.on(CH.playerCommand, handler)
       return () => ipcRenderer.off(CH.playerCommand, handler)
@@ -136,7 +153,15 @@ const api: LyraApi = {
       return () => ipcRenderer.off(CH.uiCommand, handler)
     },
     onToast: (cb) => {
-      const handler = (_e: unknown, text: unknown): void => cb(String(text ?? ''))
+      const handler = (_e: unknown, payload: unknown): void => {
+        if (payload && typeof payload === 'object' && 'text' in (payload as Record<string, unknown>)) {
+          const raw = payload as { text?: unknown; level?: unknown }
+          const level = raw.level === 'error' || raw.level === 'warn' || raw.level === 'ok' ? raw.level : 'normal'
+          cb({ text: String(raw.text ?? ''), level })
+        } else {
+          cb({ text: String(payload ?? ''), level: 'normal' })
+        }
+      }
       ipcRenderer.on(CH.extensionsToast, handler)
       return () => ipcRenderer.off(CH.extensionsToast, handler)
     }

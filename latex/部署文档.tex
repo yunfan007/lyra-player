@@ -1,7 +1,7 @@
-\documentclass[11pt,a4paper,fontset=windows]{ctexart}
+﻿\documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{部署文档}
-\renewcommand{\LyraVersion}{1.4.0}
+\renewcommand{\LyraVersion}{1.6.0}
 
 \begin{document}
 
@@ -18,8 +18,8 @@
 \toprule
 形态 & 适合 \\
 \midrule
-安装版 \code{Lyra-1.4.0-Setup.exe} & 长期使用。Rust 原生安装器，开始菜单/桌面快捷方式，卸载走系统设置或安装目录的 \code{uninstall.exe}，数据在 \code{\%APPDATA\%\textbackslash lyra\textbackslash} \\
-便携版 \code{Lyra-1.4.0-portable-x64.zip} & U 盘、临时机器、带走即用。解压后数据在 exe 旁 \code{LyraData\textbackslash} \\
+安装版 \code{Lyra-1.6.0-Setup.exe} & 长期使用。Rust 原生安装器，开始菜单/桌面快捷方式，卸载走系统设置或安装目录的 \code{uninstall.exe}，数据在 \code{\%APPDATA\%\textbackslash lyra\textbackslash} \\
+便携版 \code{Lyra-1.6.0-portable-x64.zip} & U 盘、临时机器、带走即用。解压后数据在 exe 旁 \code{LyraData\textbackslash} \\
 绿色目录 \code{win-unpacked\textbackslash} & 开发和验收。双击 \code{Lyra.exe} 直接跑，但不属于正式分发形态 \\
 \bottomrule
 \end{tabularx}
@@ -28,7 +28,7 @@
 
 \section{运行环境}
 
-终端用户不需要 Node.js、Python、VS Build Tools，也不需要联网。Lyra 自带 Chromium、\code{better-sqlite3}、ffmpeg 与 ffprobe。
+终端用户不需要 Node.js、Python、VS Build Tools，也不需要联网。Lyra 自带 Chromium、\code{better-sqlite3}、ffmpeg 与 ffprobe。核心播放与曲库完全离线；只有用户主动安装并授权了带联网能力的音源扩展时，才会由宿主向扩展清单里声明的 HTTPS 域名发起请求。
 
 发布者/开发者需要：
 
@@ -59,9 +59,9 @@ npm run pack:win
 
 \begin{itemize}
   \item \code{release\textbackslash win-unpacked\textbackslash}：绿色目录，双击 \code{Lyra.exe} 直接跑（数据仍走默认用户目录）
-  \item \code{release\textbackslash Lyra-1.4.0-Setup.exe}：Rust 原生安装包，内含负载与 \code{uninstall.exe}
-  \item \code{release\textbackslash Lyra-1.4.0-portable-x64.exe}：便携版自解压单文件
-  \item \code{release\textbackslash Lyra-1.4.0-portable-x64.zip}：对外分发的便携包
+  \item \code{release\textbackslash Lyra-1.6.0-Setup.exe}：Rust 原生安装包，内含负载与 \code{uninstall.exe}
+  \item \code{release\textbackslash Lyra-1.6.0-portable-x64.exe}：便携版自解压单文件
+  \item \code{release\textbackslash Lyra-1.6.0-portable-x64.zip}：对外分发的便携包
 \end{itemize}
 
 \subsection{国内网络}
@@ -149,10 +149,11 @@ if (portableDir) app.setPath('userData', join(portableDir, 'LyraData'))
 lyra.db              music library, settings, playlists, favorites
 covers/<hash>.<ext>  embedded cover and video poster cache
 extensions/<id>/     installed Lys extensions
+extensions/.storage/ per-extension private key-value storage (JSON)
 decoded/<extId>/     decoded cache written by extension format resolvers
 \end{lstlisting}
 
-备份：关掉应用，整个目录拷走。恢复：拷回同版本应用后启动即可。音频文件本身不在数据目录里；换机器后如果音乐路径变了，需要重新添加文件夹并扫描。
+备份：关掉应用，整个目录拷走。恢复：拷回同版本应用后启动即可。音频文件本身不在数据目录里；换机器后如果音乐路径变了，需要重新添加文件夹并扫描。音源扩展下载的音频保存在下载目录（默认系统音乐目录下的 \code{Lyra 下载}），卸载 Lyra 不会删除该目录。
 
 \begin{lyratip}[便携迁移]
 便携版把上述内容放进 \code{LyraData}。把整个便携文件夹拷到另一台机器，曲库、收藏、设置和插件会一起过去；前提是音乐文件也放在相同或可访问的路径，否则需要重新扫描。
@@ -163,15 +164,18 @@ decoded/<extId>/     decoded cache written by extension format resolvers
 发布前，按下面顺序走一遍。它不依赖界面自动化，也不会修改源音乐。
 
 \begin{enumerate}
-  \item 断网启动安装后的 \code{Lyra.exe}，确认没有网络请求。运行期只有 \code{lyra-media://} 自定义协议，没有扩展子进程与外部请求。
+  \item 断网启动安装后的 \code{Lyra.exe}，确认核心功能没有网络请求。未安装音源扩展时运行期只有 \code{lyra-media://} 自定义协议，没有扩展子进程与外部请求。
   \item 添加一个含 mp3 / flac / 封面的目录，确认封面、时长、码率都正确。
   \item 抽一首转 MP3 与 FLAC，确认输出目录有新文件，源文件 mtime 未变。
   \item 放一个 \code{.ncm}，确认进「不支持的文件」、原因为加密容器，状态栏计数增加；TestMode 显示 C++ 嗅探器已加载。再导入并启用 \code{code/examples/extensions/lyra.ncm-decoder}，重新扫描：文件应正常入库、右栏「信息」显示「解码：NCM 解码器」，数据目录出现 \code{decoded\textbackslash lyra.ncm-decoder\textbackslash} 缓存；停用扩展后缓存被清掉。
   \item 打开「格式转码」，确认标题右侧是 \code{ffmpeg 就绪}。
   \item 放一个 \code{.mkv}，确认只出现在「不支持的文件」里，不进视频列表。
   \item 装完后在资源管理器双击一个未入库的 \code{.mp3}，确认 Lyra 启动、文件入库并自动开始播放；Lyra 已开着时再双击另一个文件，确认复用当前窗口直接切歌；资源管理器里检查文件图标与右键「打开方式」是否出现 Lyra。
+  \item 导入并启用 \code{code/examples/extensions/lyra.workbench-demo}，确认右栏声音页预设下拉出现「人声清晰」、曲目右键「扩展」分组出现「下一首播放（扩展）」、设置页扩展详情能看到日志与注册面；停用后这些入口消失。
+  \item 需要联网验收时，导入并启用 \code{code/examples/extensions/lyra.wikimedia-source}，侧栏出现「音源」；搜索一个关键词应返回候选，下载一首能入库并播放；下载过半途取消不应在下载目录留下 \code{.part}。拒绝 \code{network} 权限或域名不在清单内时，应在页面或任务里看到明确报错。
+  \item 反向验证网络边界：把测试扩展的 \code{networkHosts} 改成不匹配的域名，搜索应报「域名不在允许清单内」，不发起任何实际连接。
   \item 不带参数启动，确认左下角没有「测试模式」，按 \code{F12} 无反应，菜单里没有「开发者工具」。
-  \item 把 \code{tools/Authority.example} 改名成 \code{Authority} 放到 exe 旁边，用 \code{Lyra.exe /TestMode} 启动，确认出现「测试模式」页、日志有内容、\code{导出报告} 能写出 JSON；测完删掉。
+  \item 在仓库根运行 \code{pwsh -NoProfile -File tools/create-testmode.ps1}，确认脚本生成 \code{Authority} 并以 \code{/TestMode} 启动后出现「测试模式」页、日志有内容、\code{导出报告} 能写出 JSON；测完运行 \code{pwsh -NoProfile -File tools/create-testmode.ps1 -Remove} 删掉。
 \end{enumerate}
 
 \section{升级与回滚}
@@ -193,46 +197,46 @@ Windows 会锁住正在运行的 exe 和 \code{better\_sqlite3.node}。升级/�
 \section{安全与隐私边界}
 
 \begin{itemize}
-  \item 运行期不发起 HTTP 请求：不检查更新、不上报统计、不登录。
-  \item 曲库、播放记录、收藏、封面缓存只写本地 SQLite 与用户数据目录。
+  \item 核心运行期不发起 HTTP 请求：不检查更新、不上报统计、不登录。唯一能联网的是用户主动安装并启用的音源扩展：请求由宿主代发，只允许 HTTPS，主机必须命中清单 \code{networkHosts}，每一跳重定向重新校验，GET/POST 之外的方法与宿主级请求头被禁止，响应上限 2 MB、超时 8 秒、下载上限 512 MB。
+  \item 曲库、播放记录、收藏、封面缓存只写本地 SQLite 与用户数据目录；音源下载只由宿主写入用户选择的下载目录，扩展本身不能指定任意落盘路径。
   \item 加密格式默认只识别、不内置解密：NCM、QMC、mflac、mgg、kgm、kwm、tm* 在扫描、播放、转码三处统一拒绝，除非用户主动安装并授权了提供对应类型解析器的扩展；扩展只能访问被解析的那一个文件并输出到 \code{decoded\textbackslash} 缓存，输出还要再过官方解析器与 ffmpeg 校验。
-  \item 扩展语言是 Lys，不是 JS：没有 \code{eval}、\code{require}、Promise、原型链、文件与网络；权限逐条由 manifest 声明并在每次调用时复查，升级后权限有变化会强制重新授权；字节工具与解析会话都有单次调用上限。
+  \item 扩展语言是 Lys，不是 JS：没有 \code{eval}、\code{require}、Promise、原型链、直接文件与网络访问；权限逐条由 manifest 声明并在每次调用时复查，升级后权限或 \code{networkHosts} 有变化会强制重新授权；字节工具、解析会话、私有存储都有单次调用上限。
   \item 没有开发者工具与远程调试端口；排障走 TestMode，需要启动参数与 \code{Authority} 校验。
 \end{itemize}
 
 \section{发布资产与校验}
 
-1.4.0 的两个对外资产：
+1.6.0 的两个对外资产：
 
 \begin{lstlisting}
-Lyra-1.4.0-Setup.exe
-Lyra-1.4.0-portable-x64.zip
+Lyra-1.6.0-Setup.exe
+Lyra-1.6.0-portable-x64.zip
 \end{lstlisting}
 
 具体的 SHA-256 与字节数在每次打包后由 \code{Get-FileHash} / \code{Get-Item} 生成，记录到 Release 说明；不要沿用旧版本的 hash。安装器内置应用负载，体积约 173 MB；便携 zip 约 111 MB。
 
-1.4.0 本次实测：
+1.6.0 本次实测：
 
 \begin{lstlisting}
-Lyra-1.4.0-Setup.exe
-  bytes    181,117,040
-  SHA-256  1C8649623D00A11623FD52E2FDB582344E8BE52C8BA616A363BA959F01FE80B4
+Lyra-1.6.0-Setup.exe
+  bytes    181,276,415
+  SHA-256  2F8F8BFC320265239E378AA446CBB5C9A888958500BA80E0866AB455435E1C7B
 
-Lyra-1.4.0-portable-x64.zip
-  bytes    116,785,166
-  SHA-256  B08110A0E7F6B59ACFD888E04A1A732991FEEFE92EA492541485B26675C61633
+Lyra-1.6.0-portable-x64.zip
+  bytes    116,800,607
+  SHA-256  DD58FB5F98C87A29B8D14A9B26F113026161661BB92D9AE1D5EE9F4E6ACB73C0
 \end{lstlisting}
 
 \begin{tabularx}{0.95\linewidth}{@{}lX@{}}
 \toprule
 文件 & 说明 \\
 \midrule
-\code{Lyra-1.4.0-Setup.exe} & Rust 原生安装版，含内置负载与卸载器 \\
-\code{Lyra-1.4.0-portable-x64.zip} & 便携包，内含 exe / README / LICENSE \\
+\code{Lyra-1.6.0-Setup.exe} & Rust 原生安装版，含内置负载与卸载器 \\
+\code{Lyra-1.6.0-portable-x64.zip} & 便携包，内含 exe / README / LICENSE \\
 \bottomrule
 \end{tabularx}
 
-发布页地址为 \href{https://github.com/yunfan007/lyra-player/releases/tag/v1.4.0}{GitHub Releases}，正式上传后生效；两个包都未签名，如果 SmartScreen 提示，属于预期行为，不是文件损坏。
+发布页地址为 \href{https://github.com/yunfan007/lyra-player/releases/tag/v1.6.0}{GitHub Releases}，正式上传后生效；两个包都未签名，如果 SmartScreen 提示，属于预期行为，不是文件损坏。
 
 \section{故障处理}
 

@@ -21,6 +21,7 @@ const router = createRouter({
     { path: '/folder', name: 'folder', component: () => import('../views/FolderView.vue') },
     { path: '/video', name: 'video', component: () => import('../views/VideoView.vue') },
     { path: '/search', name: 'search', component: () => import('../views/SearchView.vue') },
+    { path: '/sources', name: 'sources', component: () => import('../views/SourcesView.vue') },
     { path: '/tools', name: 'tools', component: () => import('../views/ToolsView.vue') },
     { path: '/testmode', name: 'testmode', component: () => import('../views/TestModeView.vue') },
     { path: '/settings', name: 'settings', component: () => import('../views/SettingsView.vue') },

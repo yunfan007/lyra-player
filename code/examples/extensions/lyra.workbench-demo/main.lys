@@ -1,0 +1,56 @@
+// ============================================================================
+// Lyra 示例扩展：扩展工作台
+// ----------------------------------------------------------------------------
+// 集中演示 1.5.0 的几项新扩展面：
+//   1. lyra.eq.register   注册「人声清晰」均衡器预设（10 段，-12..12 dB）；
+//   2. lyra.ui.trackCommand 在曲目右键菜单加「下一首播放（扩展）」，
+//      回调只拿到 { id, title, artist, album, durationMs, codec } 只读快照；
+//   3. lyra.player.enqueue(trackId, true) 把曲目插到下一首；
+//   4. lyra.storage.* 保存「最后记住的曲目」，重启后仍在（每扩展独立文件）。
+//
+// 需要权限：audio:eq、ui:track、ui:command、player:control。
+// ============================================================================
+
+// 2026 年常见的 10 段频段顺序（31Hz - 16kHz），适度提中频让人声更清楚
+let VOCAL_BANDS = [-2, -1, 0, 2, 3, 3, 2, 1, 0, -1]
+
+lyra.eq.register({
+  id: "vocal-clarity",
+  name: "人声清晰",
+  bands: VOCAL_BANDS,
+  preamp: -1
+})
+
+/** 曲目右键命令：把这首歌设为下一首播放 */
+fn playNext(track) {
+  lyra.player.enqueue(track.id, true)
+  lyra.ui.toast("已设为下一首播放：" + track.title)
+}
+
+lyra.ui.trackCommand("play-next", "下一首播放（扩展）", playNext)
+
+/** 工具菜单命令：记住当前曲目标题并用私有存储持久化 */
+fn rememberCurrent() {
+  let state = lyra.player.state()
+  if (state == null || state.trackId == null) {
+    lyra.ui.toast("当前没有正在播放的曲目", "warn")
+    return
+  }
+  let title = str(state.title)
+  // 写方法叫 put：`set` 是 Lys 关键字，不能写成 lyra.storage.set(...)
+  lyra.storage.put("lastTitle", title)
+  lyra.ui.toast("已记住：" + title)
+}
+
+/** 工具菜单命令：读回上次记住的曲目 */
+fn recallCurrent() {
+  let last = lyra.storage.get("lastTitle", "")
+  if (last == null || str(last) == "") {
+    lyra.ui.toast("还没有记住过曲目", "warn")
+    return
+  }
+  lyra.ui.toast("上次记住的曲目：" + str(last))
+}
+
+lyra.ui.command("remember-track", "记住当前曲目", rememberCurrent)
+lyra.ui.command("recall-track", "回忆上次记住的曲目", recallCurrent)

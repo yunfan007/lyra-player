@@ -98,6 +98,13 @@ export const usePlayerStore = defineStore('player', {
         else if (action === 'next') void this.next()
         else if (action === 'prev') void this.prev()
         else if (action === 'seek' && typeof value === 'number') this.seek(value)
+        else if (action === 'volume' && typeof value === 'number') this.setVolume(value)
+        else if (action === 'mute' && typeof value === 'boolean') this.setMuted(value)
+        else if (action === 'mode' && (value === 'sequential' || value === 'repeat-all' || value === 'repeat-one' || value === 'shuffle')) {
+          this.setMode(value)
+        } else if (action === 'enqueue' && typeof value === 'number') void this.enqueueTrackById(value, false)
+        else if (action === 'enqueue-next' && typeof value === 'number') void this.enqueueTrackById(value, true)
+        else if (action === 'play-track' && typeof value === 'number') void this.playTrackById(value)
       })
 
       this.bindMediaSession()
@@ -293,6 +300,19 @@ export const usePlayerStore = defineStore('player', {
     appendToQueue(tracks: Track[]) {
       this.queue.push(...tracks)
     },
+    /** 扩展通过曲目 id 入队：先查曲库拿到完整 Track，查不到就静默忽略（扩展侧可再提示） */
+    async enqueueTrackById(trackId: number, next: boolean) {
+      const track = await window.lyra.library.track(trackId).catch(() => null)
+      if (!track) return
+      if (next) this.enqueueNext(track)
+      else this.appendToQueue([track])
+    },
+    /** 扩展通过曲目 id 直接播放：沿用双击曲目的入队语义，不把现有队列整张顶掉 */
+    async playTrackById(trackId: number) {
+      const track = await window.lyra.library.track(trackId).catch(() => null)
+      if (!track) return
+      await this.playTrackSmart(track)
+    },
     removeFromQueue(trackId: number, at = -1) {
       // 队列允许同一首出现多次：右键的是第几条就删第几条，而不是永远删第一条
       const idx = at >= 0 && this.queue[at]?.id === trackId ? at : this.queue.findIndex((t) => t.id === trackId)
@@ -373,11 +393,15 @@ export const usePlayerStore = defineStore('player', {
       engine?.setVolume(volume)
       useSettingsStore().updateLazy({ volume, muted: false })
     },
-    toggleMute() {
+    setMuted(muted: boolean) {
       const settings = useSettingsStore()
-      const muted = !settings.data.muted
       engine?.setMuted(muted)
+      // 取消静音时把当前音量同步给引擎，避免某些平台在 setMuted(false) 后仍沿用旧增益
+      if (!muted) engine?.setVolume(settings.data.volume)
       void settings.update({ muted })
+    },
+    toggleMute() {
+      this.setMuted(!useSettingsStore().data.muted)
     },
     /**
      * 把播放状态节流上报（500ms）。

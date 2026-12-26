@@ -1,0 +1,207 @@
+// ============================================================================
+// Lyra 示例扩展：Wikimedia 自由音频音源
+// ----------------------------------------------------------------------------
+// 演示 1.5.0 新增的「音源提供者」扩展面：
+//   1. lyra.sources.register 注册 search / resolve 两个函数；
+//   2. 脚本本身不能联网，也不能同步等待 HTTP，因此 search 返回「两阶段描述符」：
+//        { request: { url, method, headers }, parse: fn(response) }
+//      宿主校验 https 与 manifest.networkHosts 后请求，再把 { status, text, headers }
+//      交给 parse，parse 返回 { items: [...] }；resolve 同理返回最终下载地址；
+//   3. 候选里的 extra 会原样回传给 resolve（这里存了真实文件 URL），因此
+//      search 不需要额外的服务端会话；extra 上限 8 KB。
+//
+// 需要权限：source:provide（注册音源）+ network（允许宿主代理请求白名单域名）。
+// 只访问 Wikimedia Commons API 与 upload.wikimedia.org，不访问其它站点。
+// ============================================================================
+
+let ALLOWED_EXTS = ["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "mp4", "webm"]
+
+fn startsWith(text, prefix) {
+  if (len(text) < len(prefix)) { return false }
+  let i = 0
+  while (i < len(prefix)) {
+    if (text[i] != prefix[i]) { return false }
+    set i = i + 1
+  }
+  return true
+}
+
+fn endsWith(text, suffix) {
+  if (len(text) < len(suffix)) { return false }
+  let offset = len(text) - len(suffix)
+  let i = 0
+  while (i < len(suffix)) {
+    // 不区分大小写：Commons 上常见 .FLAC / .OGG 这类大写后缀
+    if (lower(text[offset + i]) != lower(suffix[i])) { return false }
+    set i = i + 1
+  }
+  return true
+}
+
+/** 逐字符构造，绕过 Lys 没有 substring/slice 的限制（对 BMP 字符足够用） */
+fn stripPrefix(text, prefix) {
+  if (!startsWith(text, prefix)) { return text }
+  let out = []
+  let i = len(prefix)
+  while (i < len(text)) {
+    push(out, text[i])
+    set i = i + 1
+  }
+  return join(out, "")
+}
+
+fn stripSuffix(text, suffix) {
+  if (!endsWith(text, suffix)) { return text }
+  let out = []
+  let end = len(text) - len(suffix)
+  let i = 0
+  while (i < end) {
+    push(out, text[i])
+    set i = i + 1
+  }
+  return join(out, "")
+}
+
+/** 从 URL 末段取后缀，忽略查询串；只接受播放器认识的音视频格式 */
+fn extOf(url) {
+  let end = len(url)
+  let q = 0
+  while (q < len(url)) {
+    if (url[q] == "?") {
+      set end = q
+      break
+    }
+    set q = q + 1
+  }
+  let slash = -1
+  let j = 0
+  while (j < end) {
+    if (url[j] == "/") { set slash = j }
+    set j = j + 1
+  }
+  let dot = -1
+  let i = end - 1
+  while (i > slash) {
+    if (url[i] == ".") {
+      set dot = i
+      break
+    }
+    set i = i - 1
+  }
+  if (dot < 0 || dot + 1 >= end || dot <= slash) { return "" }
+  let out = []
+  set i = dot + 1
+  while (i < end) {
+    push(out, lower(url[i]))
+    set i = i + 1
+  }
+  let ext = join(out, "")
+  if (ext == "oga") { return "ogg" }
+  return ext
+}
+
+fn extAllowed(ext) {
+  for item in ALLOWED_EXTS {
+    if (item == ext) { return true }
+  }
+  return false
+}
+
+/** 解析 Wikimedia Commons 搜索响应；没有 query/pages 时返回空列表而不是抛错 */
+fn parseSearch(resp) {
+  let items = []
+  if (resp == null || type(resp) != "映射" || !has(resp, "text")) { return { items: items } }
+  let data = lyra.json.parse(resp.text)
+  if (data == null || type(data) != "映射" || !has(data, "query")) { return { items: items } }
+  let query = data.query
+  if (query == null || type(query) != "映射" || !has(query, "pages") || query.pages == null) {
+    return { items: items }
+  }
+  let pages = query.pages
+  for pid in keys(pages) {
+    let page = pages[pid]
+    if (page == null || type(page) != "映射" || !has(page, "imageinfo")) { continue }
+    let infos = page.imageinfo
+    if (type(infos) != "列表" || len(infos) == 0) { continue }
+    let info = infos[0]
+    if (info == null || type(info) != "映射" || !has(info, "url")) { continue }
+    let link = info.url
+    if (type(link) != "字符串" || trim(link) == "") { continue }
+    let ext = extOf(link)
+    if (!extAllowed(ext)) { continue }
+    let rawTitle = "未命名音频"
+    if (has(page, "title") && type(page.title) == "字符串") { set rawTitle = page.title }
+    let title = stripPrefix(rawTitle, "File:")
+    if (ext != "") { set title = stripSuffix(title, "." + ext) }
+    if (trim(title) == "") { set title = rawTitle }
+    let durationMs = 0
+    if (has(info, "duration") && type(info.duration) == "数字" && info.duration > 0) {
+      set durationMs = round(info.duration * 1000)
+    }
+    let sizeBytes = 0
+    if (has(info, "size") && type(info.size) == "数字" && info.size > 0) {
+      set sizeBytes = info.size
+    }
+    let quality = "原始文件"
+    if (has(info, "mime") && type(info.mime) == "字符串") { set quality = info.mime }
+    push(items, {
+      uid: str(pid),
+      title: title,
+      artist: "Wikimedia Commons",
+      album: "自由音频",
+      durationMs: durationMs,
+      ext: ext,
+      quality: quality,
+      sizeBytes: sizeBytes,
+      extra: { url: link }
+    })
+  }
+  return { items: items }
+}
+
+/** 第一阶段：只拼请求描述符，真正发请求的是宿主（带 https/白名单/超时/2MB 上限） */
+fn search(query) {
+  let limit = 20
+  if (query != null && type(query) == "映射" && has(query, "limit")) {
+    if (type(query.limit) == "数字" && query.limit > 0) { set limit = min(20, query.limit) }
+  }
+  let keyword = ""
+  if (query != null && type(query) == "映射" && has(query, "encodedKeyword")) {
+    set keyword = str(query.encodedKeyword)
+  }
+  let url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=filetype:audio%20" + keyword + "&gsrnamespace=6&gsrlimit=" + str(limit) + "&prop=imageinfo&iiprop=url%7Csize%7Cmime&format=json&origin=*"
+  return {
+    request: {
+      url: url,
+      method: "GET",
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "Lyra-Music/1.5 (https://github.com/yunfan007/lyra-player)"
+      }
+    },
+    parse: parseSearch
+  }
+}
+
+/** 第二阶段：从候选的 extra 里取真实文件地址，宿主之后还会再校验 upload.wikimedia.org */
+fn resolve(item) {
+  if (item == null || type(item) != "映射" || !has(item, "extra") || item.extra == null) {
+    lyra.fail("候选缺少下载地址")
+  }
+  if (type(item.extra) != "映射" || !has(item.extra, "url")) {
+    lyra.fail("候选缺少下载地址")
+  }
+  let link = item.extra.url
+  if (type(link) != "字符串" || trim(link) == "") {
+    lyra.fail("候选缺少下载地址")
+  }
+  return { url: link, ext: item.ext, filename: item.title }
+}
+
+lyra.sources.register({
+  id: "wikimedia",
+  name: "Wikimedia Commons",
+  description: "搜索 Wikimedia Commons 的自由许可音频（ogg / flac / mp3 / wav 等）。下载完成后自动入库，遵循各文件自身的开放许可。",
+  search: search,
+  resolve: resolve
+})

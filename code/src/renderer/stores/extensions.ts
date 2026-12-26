@@ -1,5 +1,11 @@
 import { defineStore } from 'pinia'
-import type { ExtensionInfo, ExtensionTheme } from '@shared/types'
+import type {
+  ExtensionEqPresetInfo,
+  ExtensionInfo,
+  ExtensionSourceInfo,
+  ExtensionTheme,
+  ExtensionTrackCommandInfo
+} from '@shared/types'
 
 const THEME_STORAGE_KEY = 'lyra.extensionTheme'
 /** 插件主题只允许覆盖颜色类 token，避免改到尺寸变量把布局弄坏 */
@@ -24,6 +30,14 @@ export const useExtensionStore = defineStore('extension', {
     busy: false,
     message: ''
   }),
+  getters: {
+    /** 所有运行中扩展注册的音源提供者；侧栏「音源」入口与 SourcesView 都读它 */
+    sources: (state): ExtensionSourceInfo[] => state.list.flatMap((ext) => ext.sources ?? []),
+    /** 所有运行中扩展注册的均衡器预设；右栏声音页会拼在内置预设后面 */
+    eqPresets: (state): ExtensionEqPresetInfo[] => state.list.flatMap((ext) => ext.eqPresets ?? []),
+    /** 所有运行中扩展注册的曲目右键命令；TrackTable 菜单读它 */
+    trackCommands: (state): ExtensionTrackCommandInfo[] => state.list.flatMap((ext) => ext.trackCommands ?? [])
+  },
   actions: {
     async load() {
       this.list = await window.lyra.extensions.list()

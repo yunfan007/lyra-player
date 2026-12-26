@@ -7,5 +7,6 @@
  */
 pub mod archive;
 pub mod install;
+pub mod pack;
 pub mod ui;
 pub mod win32;

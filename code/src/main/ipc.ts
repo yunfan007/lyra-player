@@ -1,12 +1,13 @@
 import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron'
-import { promises as fsp } from 'node:fs'
-import { basename, dirname, isAbsolute, resolve } from 'node:path'
+import { mkdirSync, promises as fsp } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { settingsSchema, transcodeSchema } from '@shared/settings-schema'
 import type {
   AppSettings,
   LyricsWindowData,
   PlayerSnapshot,
   ScanProgress,
+  SourceTrackResult,
   TrackQuery,
   TranscodeOptions,
   WindowState
@@ -47,6 +48,7 @@ import { findLyricsForTrack, readLyricsFile } from './services/metadata'
 import { readSubtitle } from './services/subtitles'
 import { TranscodeQueue } from './services/transcode'
 import type { ExtensionHost } from './services/extensions'
+import { SourceDownloadManager } from './services/source-downloads'
 import { getMainWindow, isNativeFrame, sendToMain } from './window'
 import {
   broadcastLyricsData,
@@ -299,9 +301,65 @@ export function registerIpc(ctx: Ctx): void {
     return queue.list()
   })
 
+  /** 音源下载目录：设置里留空就落在系统音乐目录下的「Lyra 下载」，用户可随时改到任意文件夹 */
+  const defaultSourceDir = (): string => join(app.getPath('music'), 'Lyra 下载')
+  const effectiveSourceDir = (): string => getSettings().sourceDownloadDir.trim() || defaultSourceDir()
+  const sourceDownloads = new SourceDownloadManager(
+    (job) => sendToMain(CH.sourcesProgress, job),
+    (providerKey, item, signal) => ctx.extensions.resolveSource(providerKey, item, signal),
+    effectiveSourceDir,
+    ingestSingleFile
+  )
+
   // ---------- 扩展 ----------
   ipcMain.handle(CH.extensionsList, () => ctx.extensions.list())
   ipcMain.handle(CH.extensionsThemes, () => ctx.extensions.themes())
+  ipcMain.handle(CH.extensionsRunTrackCommand, (_e, extId: string, commandId: string, track: Record<string, unknown>) => {
+    ctx.extensions.runTrackCommand(String(extId), String(commandId), track ?? {})
+    return true
+  })
+
+  // ---------- 扩展音源 ----------
+  ipcMain.handle(
+    CH.sourcesSearch,
+    async (_e, providerKey: string, keyword: string, offset?: number, limit?: number) => {
+      const key = String(providerKey ?? '')
+      try {
+        const items = await ctx.extensions.searchSource(key, String(keyword ?? ''), Number(offset) || 0, Number(limit) || 20)
+        return { ok: true, providerKey: key, items, message: items.length ? `找到 ${items.length} 条候选` : '没有匹配的候选' }
+      } catch (err) {
+        return {
+          ok: false,
+          providerKey: key,
+          items: [],
+          message: (err as Error).message || '搜索失败'
+        }
+      }
+    }
+  )
+  ipcMain.handle(CH.sourcesDownload, (_e, providerKey: string, item: SourceTrackResult) => {
+    const key = String(providerKey ?? '')
+    const provider = ctx.extensions.sources().find((entry) => entry.key === key)
+    if (!provider) throw new Error('音源提供者不存在或对应扩展已停用')
+    return sourceDownloads.start(key, item, provider.name)
+  })
+  ipcMain.handle(CH.sourcesCancel, (_e, id: string) => sourceDownloads.cancel(String(id)))
+  ipcMain.handle(CH.sourcesClear, () => sourceDownloads.clearFinished())
+  ipcMain.handle(CH.sourcesJobs, () => sourceDownloads.list())
+  ipcMain.handle(CH.sourcesInfo, () => ({
+    downloadDir: effectiveSourceDir(),
+    defaultDownloadDir: defaultSourceDir()
+  }))
+  ipcMain.handle(CH.sourcesOpenDir, async () => {
+    const dir = effectiveSourceDir()
+    try {
+      mkdirSync(dir, { recursive: true })
+      const error = await shell.openPath(dir)
+      return !error
+    } catch {
+      return false
+    }
+  })
   ipcMain.handle(CH.extensionsImport, async (event) => {
     const win = senderWindow(event)
     const result = await showOpenDialogSafe(win, {

@@ -1,11 +1,11 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{扩展开发指南}
-\renewcommand{\LyraVersion}{1.4.0}
+\renewcommand{\LyraVersion}{1.6.0}
 
 \begin{document}
 
-\lyracover{扩展开发指南}{用 Lys 给 Lyra 加一点自己的东西}{清单、权限、脚本 API 与文件类型解析器}
+\lyracover{扩展开发指南}{用 Lys 给 Lyra 加一点自己的东西}{清单、权限、脚本 API、文件类型解析器与音源提供者}
 
 \pagenumbering{roman}
 \tableofcontents
@@ -22,7 +22,7 @@ my-extension/
 `-- main.lys        入口脚本：用 Lys 语言编写
 \end{lstlisting}
 
-它没有子进程、没有 Node.js、没有网络，也没有 DOM。宿主读入 \code{main.lys}，交给内置的 Lys 解释器执行；脚本能碰到的外部世界，只有 \code{lyra.*} 这一组宿主 API，而且每个 API 在调用瞬间都会再核对一次权限。
+它没有子进程、没有 Node.js、没有 DOM，也没有直接网络访问。宿主读入 \code{main.lys}，交给内置的 Lys 解释器执行；脚本能碰到的外部世界，只有 \code{lyra.*} 这一组宿主 API，而且每个 API 在调用瞬间都会再核对一次权限。唯一能触达外部网络的入口是「音源提供者」：脚本只能描述请求与解析响应，真正的 HTTPS 请求由宿主校验白名单后代发。
 
 \subsection{扩展能扩展哪些面}
 
@@ -31,15 +31,19 @@ my-extension/
 扩展面 & 入口 \\
 \midrule
 菜单命令 & \code{lyra.ui.command(id, title, fn)}，出现在「工具」菜单 \\
-轻提示 & \code{lyra.ui.toast(text)} \\
+曲目右键命令 & \code{lyra.ui.trackCommand(id, title, fn)}，出现在曲目右键菜单「扩展」分组 \\
+轻提示 & \code{lyra.ui.toast(text, level)}，级别 \code{normal/ok/warn/error} \\
 配色主题 & \code{lyra.theme.define(id, name, tokens)}，只覆盖颜色 token \\
 歌词兜底 & \code{lyra.lyrics.onRequest(fn)}，本地歌词缺失时回调 \\
-播放器控制 & \code{lyra.player.play/pause/toggle/next/prev/seek} \\
+播放器控制 & \code{lyra.player.play/pause/toggle/next/prev/seek/volume/mute/mode/enqueue/playTrack} \\
 播放器事件 & \code{lyra.player.on/off}：切歌、播放、暂停、状态更新 \\
 曲库只读查询 & \code{lyra.library.search(query)} 与 \code{lyra.library.favorite} \\
 曲库事件 & \code{lyra.library.on/off}：扫描结束、曲目被播放 \\
 定时器 & \code{lyra.timer.after/every/cancel} \\
 文件类型解析器 & \code{lyra.formats.register(spec)}：先解码，再交给官方解析器 \\
+音源提供者 & \code{lyra.sources.register(spec)}：返回请求描述符，由宿主代发并校验白名单 \\
+均衡器预设 & \code{lyra.eq.register(spec)}：10 段均衡器预设，并入声音页预设列表 \\
+扩展私有存储 & \code{lyra.storage.get/put/remove/keys}：每扩展独立持久化 JSON \\
 字节工具 & \code{lyra.bytes.*}：二进制读写、XOR、RC4、AES-128-ECB 等 \\
 JSON 工具 & \code{lyra.json.parse/stringify} \\
 \bottomrule
@@ -48,12 +52,12 @@ JSON 工具 & \code{lyra.json.parse/stringify} \\
 \subsection{扩展做不到什么}
 
 \begin{itemize}
-  \item 不能读写任意文件；文件只能通过解析器会话 \code{session.read/write} 访问「当前这一个文件」。
-  \item 不能发起网络请求，不能启动进程，不能加载原生代码。
+  \item 不能直接读写任意文件；文件只能通过解析器会话 \code{session.read/write} 访问「当前这一个文件」。音源下载的落盘位置与文件名由宿主决定。
+  \item 不能自己发起网络请求、启动进程或加载原生代码。音源扩展同样没有 socket 或 fetch，只能返回「请求描述符」，由宿主按清单里的 HTTPS 域名白名单代发。
   \item 没有 \code{eval}、\code{require}、Promise、原型链、异常捕获语句；出错会中止本次调用并记入扩展错误。
   \item 不能改布局与尺寸；主题只能覆盖颜色类 CSS 变量。
-  \item 没有持久化存储；需要跨会话记住状态时，脚本里没有对应 API（可借助 \code{lyra.log} 输出到主进程日志，但不保证留存）。
-  \item 每次顶层执行与每次回调调用都有步数预算（fuel），死循环会被强制中止。
+  \item 跨会话状态只能放在 \code{lyra.storage} 的私有键值存储里（单键 64 KB、总量 256 KB），卸载扩展时会被清空。
+  \item 每次顶层执行与每次回调调用都有步数预算（fuel），死循环会被强制中止；字节工具另有 512 MB 的累计预算。
 \end{itemize}
 
 \section{清单 manifest.json}
@@ -72,9 +76,12 @@ JSON 工具 & \code{lyra.json.parse/stringify} \\
 \code{apiVersion} & 必须等于 \code{2}；旧的 1（受限 JS）不再加载 \\
 \code{main} & 入口脚本，必须以 \code{.lys} 结尾；不允许绝对路径或 \code{..} \\
 \code{permissions} & 权限数组，取值见下表；未声明的权限不会被授权 \\
+\code{networkHosts} & 可选，最多 32 个域名（主机名或 \code{*.主机名}）；声明了 \code{network} 权限时必须非空，否则导入校验直接拒绝 \\
 \code{contributes} & 可选；\code{commands} 仅为保留字段，实际命令以脚本调用 \code{lyra.ui.command} 为准 \\
 \bottomrule
 \end{tabularx}
+
+其中 \code{networkHosts} 的匹配规则：\code{example.com} 只匹配它自己；\code{*.example.com} 匹配任意一级或多级子域，但\textbf{不}匹配裸域 \code{example.com}。只写主机名，不要带协议、端口或路径。
 
 一个完整的清单：
 
@@ -84,11 +91,18 @@ JSON 工具 & \code{lyra.json.parse/stringify} \\
   "name": "NCM 解码器（示例）",
   "version": "1.0.0",
   "description": "把网易云音乐 NCM 容器解密成普通 MP3 / FLAC。",
-  "author": "Lyra",
+  "author": "Dfrisc 俱乐部科技工作团",
   "apiVersion": 2,
   "main": "main.lys",
   "permissions": ["format:provide"]
 }
+\end{lstlisting}
+
+带网络的音源扩展还要多写两个字段：
+
+\begin{lstlisting}
+  "permissions": ["source:provide", "network"],
+  "networkHosts": ["commons.wikimedia.org", "upload.wikimedia.org"]
 \end{lstlisting}
 
 \section{权限}
@@ -100,20 +114,24 @@ JSON 工具 & \code{lyra.json.parse/stringify} \\
 权限 & 允许做什么 \\
 \midrule
 \code{library:read} & \code{lyra.library.search}、\code{lyra.library.favorite}、\code{lyra.library.on/off} \\
-\code{player:control} & \code{lyra.player.play/pause/toggle/next/prev/seek} \\
+\code{player:control} & \code{lyra.player.play/pause/toggle/next/prev/seek/volume/mute/mode/enqueue/playTrack} \\
 \code{player:events} & \code{lyra.player.on/off} \\
 \code{ui:command} & \code{lyra.ui.command}、\code{lyra.ui.toast} \\
+\code{ui:track} & \code{lyra.ui.trackCommand}（曲目右键菜单命令） \\
 \code{theme} & \code{lyra.theme.define} \\
 \code{lyrics:provide} & \code{lyra.lyrics.onRequest} \\
-\code{format:provide} & \code{lyra.formats.register} \\
+\code{format:provide} & \code{lyra.formats.register}（文件类型解析器） \\
+\code{source:provide} & \code{lyra.sources.register}（音源提供者） \\
+\code{audio:eq} & \code{lyra.eq.register}（均衡器预设） \\
+\code{network} & 允许音源通过宿主代理发起 HTTPS 请求；必须同时在清单里写 \code{networkHosts} 白名单 \\
 \bottomrule
 \end{tabularx}
 
 \begin{lyratip}[不需要权限的部分]
-\code{lyra.log}、\code{lyra.now}、\code{lyra.fail}、\code{lyra.player.state}、\code{lyra.timer.*}、\code{lyra.bytes.*}、\code{lyra.json.*} 不需要声明权限；它们只操作脚本自己的数据或只读快照。
+\code{lyra.log}、\code{lyra.now}、\code{lyra.fail}、\code{lyra.player.state}、\code{lyra.timer.*}、\code{lyra.bytes.*}、\code{lyra.json.*}、\code{lyra.storage.*} 不需要声明权限；它们只操作脚本自己的数据、只读快照或扩展自己的私有存储。
 \end{lyratip}
 
-升级扩展时，如果权限集合发生任何变化（多了或少了），Lyra 会强制停用并清空已授权列表，要求用户重新确认，避免扩展借升级悄悄扩权。
+升级扩展时，如果权限集合或 \code{networkHosts} 清单发生任何变化（多了、少了或换了域名），Lyra 会强制停用并清空已授权列表，要求用户重新确认，避免扩展借升级悄悄扩权或悄悄换掉联网目标。
 
 \section{安装、启用与卸载}
 
@@ -126,7 +144,7 @@ JSON 工具 & \code{lyra.json.parse/stringify} \\
   \item 卸载：停用、删除数据库记录、清理解码缓存与扩展目录。
 \end{enumerate}
 
-设置页的扩展卡片会列出它声明的权限中文短标签，以及它已注册的文件类型解析器（解析器 id、名称、后缀、魔数、优先级）。注册了解析器的新扩展启用后，需要重新扫描一次曲库才能把已有文件解码入库。
+设置页的扩展卡片会列出它声明的权限中文短标签，并展示它已注册的文件类型解析器、音源、均衡器预设、曲目命令以及可访问域名；展开详情还能看到最近 30 条 \code{lyra.log} 输出与最近一次错误。注册了解析器或音源的新扩展启用后，需要重新扫描一次曲库才能把已有文件解码入库；音源则直接出现在侧栏「音源」页。
 
 \section{Lys 语言速览}
 
@@ -231,6 +249,11 @@ fn add(a, b) {                 // 函数必须用 fn 声明在顶层或块内，
 \begin{itemize}
   \item \code{play()} \quad \code{pause()} \quad \code{toggle()} \quad \code{next()} \quad \code{prev()}
   \item \code{seek(ms)}：跳转到指定毫秒，\code{ms} 必须是非负有限数字。
+  \item \code{volume(value)}：设置音量，\code{value} 为 0--1 的有限数字（超出自动夹到边界）；设置后同时解除静音。
+  \item \code{mute(value)}：静音开关；\code{value} 为 \code{true} 时静音，其余情况恢复。
+  \item \code{mode(value)}：切换播放模式，只接受 \code{"sequential"}（顺序）、\code{"repeat-all"}（列表循环）、\code{"repeat-one"}（单曲循环）、\code{"shuffle"}（随机）。
+  \item \code{enqueue(trackId, next)}：把曲库里的某首曲目加入当前队列末尾；\code{next} 为 \code{true} 时插到当前曲之后立刻成为下一首。\code{trackId} 必须是正整数。
+  \item \code{playTrack(trackId)}：按曲库 id 找到曲目并立即播放。
 \end{itemize}
 
 事件（需要 \code{player:events}）：
@@ -281,8 +304,64 @@ fn add(a, b) {                 // 函数必须用 fn 声明在顶层或块内，
 
 \begin{itemize}
   \item \code{lyra.ui.command(id, title, fn)} -> \code{true}：在「工具」菜单注册一条命令，点击时调用 \code{fn()}。一个扩展最多 50 条命令，同一 id 只保留最后一次注册。
-  \item \code{lyra.ui.toast(text)} -> \code{true}：在窗口底部弹出轻提示。
+  \item \code{lyra.ui.toast(text, level)} -> \code{true}：在窗口底部弹出轻提示。\code{level} 可选 \code{"normal"}（默认）、\code{"ok"}、\code{"warn"}、\code{"error"}，其它值按 \code{normal} 处理。
+  \item \code{lyra.ui.trackCommand(id, title, fn)} -> \code{true}：在曲目右键菜单的「扩展」分组追加一条命令。\code{id} 为 1--32 位字母、数字、点、下划线、连字符；\code{title} 最长 64 字符；每扩展最多 40 条；同一 id 覆盖注册。
 \end{itemize}
+
+\code{trackCommand} 需要 \code{ui:track} 权限。点击时回调收到一个只读快照映射（不是 live 对象，修改不会影响播放器）：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 含义 \\
+\midrule
+\code{id} & 曲库曲目 id（正整数，可用于 \code{lyra.player.enqueue} 等） \\
+\code{title} / \code{artist} / \code{album} & 曲目信息（缺失时为空串） \\
+\code{durationMs} & 时长（毫秒） \\
+\code{codec} & 编码格式，如 \code{flac}、\code{mp3}，未知为空串 \\
+\bottomrule
+\end{tabularx}
+
+\begin{lyrawarn}[回调拿不到文件路径]
+\code{trackCommand} 的快照刻意不包含文件路径、目录、封面地址或任何磁盘信息，避免扩展借菜单枚举用户目录。想操作曲库请用 \code{lyra.library.search} 与曲目 id。
+\end{lyrawarn}
+
+\subsection{私有存储：lyra.storage}
+
+每个扩展拥有一份独立的键值存储，落盘在用户数据目录的 \code{extensions\textbackslash .storage\textbackslash <扩展 id>.json}。写入是同步的：\code{put} 返回时数据已经原子落盘（先写临时文件再重命名）。不需要声明权限，停用扩展不会清数据，卸载扩展时清空对应文件。
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+方法 & 说明 \\
+\midrule
+\code{lyra.storage.get(key, fallback)} & 读值；键不存在时返回 \code{fallback}，没传 \code{fallback} 返回 \code{null} \\
+\code{lyra.storage.put(key, value)} -> \code{true} & 写入一个 JSON 可序列化值；会立即落盘 \\
+\code{lyra.storage.remove(key)} -> 布尔 & 删除键并返回是否确实删掉了 \\
+\code{lyra.storage.keys()} -> 列表 & 返回当前扩展的所有键名 \\
+\bottomrule
+\end{tabularx}
+
+\begin{lyrawarn}[写入方法叫 put，不叫 set]
+\code{set} 是 Lys 的赋值关键字，\code{lyra.storage.set(...)} 在语法阶段就会被拒绝。若需要写入更新已有局部变量，仍然用 \code{set v = ...}。
+\end{lyrawarn}
+
+限制：键必须匹配 \code{[A-Za-z0-9.\_-]\{1,64\}}；每个扩展最多 64 个键；单个值的 JSON 文本不超过 64 KB；该扩展全部键值总量不超过 256 KB。超限会直接报错，不会静默截断。脚本对象里的函数、循环引用等不可序列化内容同样会报错。
+
+\subsection{均衡器预设：lyra.eq}
+
+需要 \code{audio:eq}。\code{lyra.eq.register(spec)} -> \code{true}，\code{spec} 是映射：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 约束 \\
+\midrule
+\code{id} & 必填；1--32 位字母、数字、点、下划线、连字符，扩展内唯一 \\
+\code{name} & 显示名，最长 48 字符，缺省用 \code{id} \\
+\code{bands} & 必填；正好 10 个数字，每个在 -12 到 12 之间，对应 10 段频段增益（dB），保留一位小数 \\
+\code{preamp} & 可选；前置增益，-12 到 12 的数字，默认 0，超界自动夹取 \\
+\bottomrule
+\end{tabularx}
+
+每扩展最多注册 16 个预设。注册后它们会出现在右栏「声音」页的预设下拉框里（分组显示扩展名）；应用扩展预设会同时写入十段增益、前置增益与播放引擎的均衡器节点，效果与内置预设完全一致。若之后扩展被停用或卸载，设置页仍能识别已保存的预设名称而不会报错。
 
 \subsection{主题：lyra.theme}
 
@@ -440,6 +519,151 @@ fn add(a, b) {                 // 函数必须用 fn 声明在顶层或块内，
   \item 未安装任何认领该后缀的扩展时，\code{ncm}、\code{qmc*}、\code{mflac}、\code{mgg}、\code{kgm}、\code{kwm}、\code{tm*} 仍按原策略记为 \code{encrypted} 拒绝；转码在入队前也会用同样的判断给出明确拒绝原因。
 \end{itemize}
 
+\section{音源提供者}
+
+这是 1.5.0 新增的扩展面：扩展可以把自己的在线音乐来源接进 Lyra，在侧栏「音源」页搜索、查看候选，并由宿主下载、入库。它和文件类型解析器一样需要额外权限，但多了一道网络白名单。
+
+\subsection{为什么是两阶段描述符}
+
+Lys 是同步解释器，没有 Promise，也不能阻塞主进程等待网络。所以音源脚本不直接发请求，而是返回一个\textbf{描述符}：
+
+\begin{lstlisting}
+{ request: { url, method, headers, body }, parse: fn }
+\end{lstlisting}
+
+宿主校验 URL 与域名白名单后代发请求，把响应 \code{\{ status, text, headers \}} 交给 \code{parse}；\code{parse} 可以返回最终列表，也可以再返回一个描述符继续请求。整个链路最多 3 轮。\code{resolve} 同理，可以返回字符串地址、结果映射，或描述符。
+
+\subsection{注册：lyra.sources.register(spec)}
+
+需要 \code{source:provide}。跨域请求还需要 \code{network} 权限，并在清单里写 \code{networkHosts}。
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 约束 \\
+\midrule
+\code{id} & 必填；1--32 位字母、数字、点、下划线、连字符，扩展内唯一 \\
+\code{name} & 显示名，最长 64 字符，缺省用 \code{id} \\
+\code{description} & 介绍文本，最长 300 字符 \\
+\code{search} & 必填；用 \code{fn} 定义的函数 \\
+\code{resolve} & 必填；用 \code{fn} 定义的函数 \\
+\bottomrule
+\end{tabularx}
+
+每扩展最多注册 8 个音源。注册成功后它会出现在侧栏「音源」页；全部音源都来自已停用或已卸载的扩展时，侧栏入口自动隐藏。
+
+\subsection{search(query) 的输入与返回}
+
+宿主调用 \code{search} 时传入一个只读映射：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+字段 & 含义 \\
+\midrule
+\code{keyword} & 用户输入的关键词原文（已去首尾空白，1--200 字符） \\
+\code{encodedKeyword} & 已做百分号编码的同一关键词，可直接拼进 URL，脚本不必自己实现 URL 编码 \\
+\code{offset} & 偏移，0--500，默认 0 \\
+\code{limit} & 期望条数，1--50，默认 20 \\
+\bottomrule
+\end{tabularx}
+
+\code{search} 必须返回以下三种之一：
+
+\begin{itemize}
+  \item 列表，或映射 \code{\{ items: [ ... ] \}}，每个元素是一条候选；
+  \item 请求描述符 \code{\{ request, parse \}}，其中 \code{parse(resp)} 再返回上面两种之一或下一轮描述符；
+  \item \code{parse} 可以不读 \code{resp.text}，直接返回空列表表示没有结果。
+\end{itemize}
+
+候选会被归一化成统一的搜索结果，字段缺失给默认值，没有标题的项被丢弃：
+
+\begin{tabularx}{0.95\linewidth}{@{}lX@{}}
+\toprule
+候选字段 & 规则 \\
+\midrule
+\code{title}（或 \code{name}） & 必填非空，取前 300 字符；没有标题的项会被过滤 \\
+\code{uid}（或 \code{id}） & 标识，最长 200 字符；缺省用 \code{item-<序号>} \\
+\code{artist} / \code{album} & 可选，最长 300 字符 \\
+\code{durationMs}（或 \code{duration}） & 毫秒数，0 到 24 小时，小数四舍五入 \\
+\code{sizeBytes}（或 \code{size}） & 字节数，0 到 4 GB \\
+\code{ext}（或 \code{extension}） & 小写后缀；必须是 Lyra 支持的音视频后缀，否则置空 \\
+\code{quality} & 音质标签，最长 48 字符 \\
+\code{extra} & 任意 JSON，序列化后不超过 8 KB 才会保留，超限或循环引用直接丢弃 \\
+\bottomrule
+\end{tabularx}
+
+\code{extra} 主要用于「搜索时拿到临时地址，解析时再回传」：界面把你返回的候选连同 \code{extra} 原样保存，点下载时再交给 \code{resolve}。
+
+\subsection{resolve(item) 的输入与返回}
+
+宿主传给 \code{resolve} 的是归一化后的候选（含上面所有字段，\code{extra} 缺省为 \code{null}）。它必须返回：
+
+\begin{itemize}
+  \item 字符串：最终下载地址；
+  \item 映射 \code{\{ url, headers?, filename?, ext? \}}：\code{headers} 为额外请求头（最多 24 项），\code{filename} 为期望文件名（最长 160 字符），\code{ext} 覆盖候选后缀；
+  \item 请求描述符 \code{\{ request, parse \}}：宿主代发请求，\code{parse} 再返回上面两种之一（最多 3 轮）。
+\end{itemize}
+
+最终的下载地址仍要过 \code{assertAllowedUrl}：必须是 \code{https://}、URL 里不能带账号密码、主机命中 \code{networkHosts}。\code{resolve} 没给后缀时，依次用候选的 \code{ext}、URL 末段的后缀，仍然不合法就报错「无法确定音频格式」。
+
+\subsection{宿主代发网络：允许与拒绝}
+
+请求只支持 \code{GET} 与 \code{POST}（默认 GET），\code{GET} 不能带 body。\code{body} 必须是字符串（JSON 请先 \code{lyra.json.stringify}），且不超过 64 KB。每次请求与每一跳重定向都会重新校验：
+
+\begin{itemize}
+  \item 只允许 \code{https://}；URL 含用户名或密码直接拒绝；
+  \item 主机名必须命中 \code{networkHosts}；重定向缺 \code{Location} 或最终 IP 主机不在清单内都会被拒绝；
+  \item 最多跟随 3 次重定向（301/302/303/307/308）；303 以及 POST 的 301/302 会改成 GET 且丢弃 body；
+  \item 非 2xx 状态直接报错，并把响应前 160 字符附在错误信息里；
+  \item 响应文本上限 2 MB，请求超时 8 秒；超时、超过上限都会中止；
+  \item 请求头最多 24 项，名称限字母、数字、连字符，值最长 1024 字符且不能含换行；\code{Host}、\code{Connection}、\code{Content-Length}、\code{Transfer-Encoding}、\code{Upgrade}、\code{Proxy-Authorization}、\code{Proxy-Connection}、\code{TE}、\code{Trailer}、\code{Keep-Alive}、\code{Cookie} 由宿主管理，扩展不能覆盖。
+\end{itemize}
+
+\code{parse} 收到的响应映射只有三个字段：\code{status}（数字）、\code{text}（响应正文，已按 UTF-8 解码）、\code{headers}（键名小写）。
+
+\subsection{下载与入库}
+
+用户在「音源」页点「下载并入库」后，主进程的下载管理器接手：
+
+\begin{itemize}
+  \item 最多同时 2 个下载任务；任务列表最多保留 40 条（含已结束的），已结束的任务可以在界面清理；同一音源同一候选已有排队或下载中的任务时，再次请求会直接复用现有任务，不会重复创建；
+  \item 单个文件上限 512 MB，单个任务总超时 10 分钟；下载流同样逐跳校验域名；
+  \item 先写入目标文件旁边的 \code{.part}，完整写完后重命名为正式文件；目标重名时自动追加 \code{(2)}、\code{(3)}……绝不覆盖已有文件；并发任务会预定各自的目标名，同名曲目同时下载也不会撞到同一个文件；
+  \item 文件名来自 \code{resolve} 的 \code{filename}，没有时用「艺人 - 标题」；非法字符、控制字符、尾随点会被清洗，Windows 保留设备名会加前缀保护，最长 100 字符；
+  \item 下载完成后调用与本地扫描相同的入库链路：类型解析扩展、官方声明的音视频后缀、\code{music-metadata}/\code{ffprobe}、封面提取全部生效；
+  \item 用户取消或任务总超时会立即中止正在进行的地址解析请求与网络读取并删除 \code{.part}，不必等 8 秒请求超时；下载成功但入库失败时保留已下载文件，并在任务里明确显示入库失败原因；
+  \item 默认下载目录是系统音乐目录下的 \code{Lyra 下载}，可在「音源」页查看、更改、恢复默认或直接打开；设置项是 \code{sourceDownloadDir}，留空表示默认目录。
+\end{itemize}
+
+\subsection{完整示例：Wikimedia 自由音频}
+
+\code{code/examples/extensions/lyra.wikimedia-source/} 是一个可直接导入的音源示例，清单声明：
+
+\begin{lstlisting}
+"permissions": ["source:provide", "network"],
+"networkHosts": ["commons.wikimedia.org", "upload.wikimedia.org"]
+\end{lstlisting}
+
+\code{search(query)} 只负责拼出 Commons API 的 URL 与 \code{parseSearch} 回调：
+
+\begin{lstlisting}
+fn search(query) {
+  let limit = 20
+  if (query != null && type(query) == "映射" && has(query, "limit")) {
+    if (type(query.limit) == "数字" && query.limit > 0) { set limit = min(20, query.limit) }
+  }
+  let keyword = str(query.encodedKeyword)
+  let url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=filetype:audio%20"
+    + keyword + "&gsrnamespace=6&gsrlimit=" + str(limit)
+    + "&prop=imageinfo&iiprop=url%7Csize%7Cmime&format=json&origin=*"
+  return {
+    request: { url: url, method: "GET", headers: { "Accept": "application/json" } },
+    parse: parseSearch
+  }
+}
+\end{lstlisting}
+
+\code{parseSearch(resp)} 用 \code{lyra.json.parse(resp.text)} 解析响应，遍历 \code{query.pages}，从 \code{imageinfo[0].url} 提取文件地址与后缀，只保留播放器支持的格式，把真实 URL 放进 \code{extra.url}。\code{resolve(item)} 从 \code{item.extra.url} 取回地址并返回 \code{\{ url, ext, filename \}}。\code{upload.wikimedia.org} 的下载流同样受 \code{networkHosts} 约束。
+
 \section{完整示例：NCM 解码器}
 
 \code{code/examples/extensions/lyra.ncm-decoder/} 是一个可直接导入的 \code{format:provide} 示例，演示完整的算法流程：
@@ -478,11 +702,13 @@ lyra.formats.register({
 });
 \end{lstlisting}
 
-\section{另外两个最小示例}
+\section{其余最小示例}
 
 \begin{description}
   \item[lyra.theme-ink] 只用 \code{theme} 权限，调用一次 \code{lyra.theme.define} 注册「水墨」配色。
   \item[lyra.sleep-timer] 用 \code{ui:command} 在工具菜单加一条「45 分钟后暂停」，用 \code{player:control} 暂停，用 \code{lyra.timer.every} 每秒检查截止时间。
+  \item[lyra.wikimedia-source] 用 \code{source:provide} 与 \code{network} 注册 Wikimedia Commons 自由音频音源，演示两阶段请求描述符、JSON 解析、候选归一化与下载地址解析。
+  \item[lyra.workbench-demo] 用 \code{audio:eq}、\code{ui:track}、\code{ui:command}、\code{player:control} 一次演示四项新面：注册「人声清晰」均衡器预设、曲目右键「下一首播放（扩展）」、用 \code{lyra.storage.put/get} 记住与回忆起上次的曲目、用 \code{lyra.player.enqueue(id, true)} 把曲目插到下一首。
 \end{description}
 
 写自己的扩展时，从 \code{code/examples/extensions/} 拷一个最接近的文件夹，改 \code{manifest.json} 的 \code{id}、名称和入口即可；用「设置 → 扩展」导入后开启，修改脚本后点重新加载生效。
@@ -490,9 +716,10 @@ lyra.formats.register({
 \section{调试与排障}
 
 \begin{itemize}
-  \item \code{lyra.log} 的内容写到主进程 stdout（开发模式下直接可见；打包后不落盘）。
-  \item 脚本语法错误、运行时错误、权限不足、超限都会出现在扩展卡片的错误状态里；修复后重新加载。
+  \item \code{lyra.log} 的内容写到主进程 stdout（开发模式下直接可见），同时进入该扩展的诊断环形缓冲；在「设置 → 扩展」展开详情可以看到最近 30 条日志与最近一次错误（只在内存里保留，不落盘）。
+  \item 脚本语法错误、运行时错误、权限不足、超限都会出现在扩展卡片的错误状态里；修复后重新加载。加载阶段失败会回滚本次已经注册的音源、类型解析器与菜单命令，不会留下半成品；60 秒内累计 3 次运行时错误会被自动停用（熔断），但仍保留错误状态、最近错误和诊断日志供排查。\code{lyra.player.state} 的进度更新事件很多，不要在 \code{state} 回调里写重活或频繁 \code{lyra.log}，否则会把有效日志挤出 30 条缓冲。
   \item 解析器相关排障：在「设置 → 扩展」确认解析器已出现在该扩展的解析器列表里；在「设置 → 曲库 → 不支持的文件」查看 \code{decode-failed} 的具体原因；重新扫描后生效。
+  \item 音源相关排障：确认扩展处于启用状态、已授权 \code{source:provide}，并且需要联网时同时授权了 \code{network}、清单 \code{networkHosts} 包含实际请求的域名；描述符里的 URL 若跳转到清单外的域名会被拒绝。跨源跳转（主机或端口变化）不会转发 \code{Authorization} 头，POST 被 303、301、302 改写成 GET 时也不会再携带原请求体与 \code{Content-Type}。请求报错会带着 HTTP 状态码与响应前 160 字符。
   \item 「右栏 → 信息」中新增的「解码」一行显示当前曲目是否经扩展解码以及使用的解析器名称。
 \end{itemize}
 
@@ -500,7 +727,12 @@ lyra.formats.register({
 \toprule
 现象 & 可能原因 \\
 \midrule
-提示缺少权限 & 清单没有声明该权限，或升级后权限变化被重置授权，重新启用即可 \\
+提示缺少权限 & 清单没有声明该权限，或升级后权限/域名变化被重置授权，重新启用即可 \\
+音源页不出现 & 扩展未启用，或顶层执行 \code{lyra.sources.register} 时抛错；展开扩展详情看最近错误 \\
+搜索报「域名不在允许清单内」 & \code{networkHosts} 少了 API 或重定向目标域名，或忘了声明 \code{network} 权限 \\
+\code{storage.set is not a function} 之类 & 写入方法是 \code{lyra.storage.put}，\code{set} 是 Lys 关键字 \\
+提示「音源的 request/parse 链路过长」 & 超过 3 轮描述符嵌套，合并请求或减少轮次 \\
+下载报「无法确定音频格式」 & 候选与 \code{resolve} 都没给出受支持的 \code{ext}，URL 末段也无法推断 \\
 「这里应该是 (」之类的语法错误 & \code{if}/\code{while}/\code{else if} 的条件没有加圆括号 \\
 「这里需要一个值」 & 用了 \code{++}、\code{+=} 等不存在的语法，或把回调写成了匿名 \code{fn(...)} \\
 解析器未出现在列表中 & 脚本顶层没有执行到 \code{lyra.formats.register}，或注册校验报错 \\
@@ -511,7 +743,7 @@ lyra.formats.register({
 \end{tabularx}
 
 \begin{lyratip}[安全边界回顾]
-解析器只能读写「发起解析的那个文件」与临时输出，不能访问其他路径；它写出的缓存会再交给官方解析器与 ffmpeg 处理，因此输出仍受官方格式校验约束。不要为不可信文件安装来源不明的解析扩展。
+解析器只能读写「发起解析的那个文件」与临时输出，不能访问其他路径；它写出的缓存会再交给官方解析器与 ffmpeg 处理，因此输出仍受官方格式校验约束。音源扩展不能直接联网或写盘，只能让宿主向白名单内的 HTTPS 域名发请求，下载落盘再由宿主入库。即便如此，仍不要为不可信文件或来源不明的音源安装扩展：你确认权限清单的那一刻，就是安全边界真正生效的地方。
 \end{lyratip}
 
 \end{document}

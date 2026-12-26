@@ -44,13 +44,25 @@ const PERMISSION_LABELS: Record<string, string> = {
   'player:control': '播放控制',
   'player:events': '播放事件',
   'ui:command': '菜单命令',
+  'ui:track': '曲目菜单',
   theme: '主题',
   'lyrics:provide': '歌词提供',
-  'format:provide': '类型解析'
+  'format:provide': '类型解析',
+  'source:provide': '音源提供',
+  'audio:eq': '均衡器预设',
+  network: '网络代理'
 }
 function permissionLabel(permission: string): string {
   return PERMISSION_LABELS[permission] ?? permission
 }
+
+/** 声音页当前预设可能是扩展注册的 ext:<id>:<id>，不能直接交给内置预设标签函数 */
+const eqPresetSummary = computed(() => {
+  const key = settings.data.eqPreset
+  if (!key.startsWith('ext:')) return eqPresetLabel(key)
+  const preset = extensions.eqPresets.find((item) => item.key === key)
+  return preset ? `${preset.name}（扩展预设）` : '扩展预设（已停用或已卸载）'
+})
 
 const shortcuts = [
   ['空格', '播放 / 暂停'],
@@ -485,7 +497,7 @@ onMounted(async () => {
             <div class="setting-row">
               <div class="setting-label">
                 <span class="name">均衡器</span>
-                <span class="hint">当前预设：{{ eqPresetLabel(settings.data.eqPreset) }}</span>
+                <span class="hint">当前预设：{{ eqPresetSummary }}</span>
               </div>
               <label class="switch">
                 <input
@@ -563,11 +575,10 @@ onMounted(async () => {
           <template v-else-if="active === 'extensions'">
             <h2 class="section-title">扩展</h2>
             <p class="section-desc">
-              扩展是 Lys 脚本：宿主自己的解释器执行，没有 JS 运行时、没有文件与网络，只能调用你授予的权限。装上默认不启用。
+              扩展是 Lys 脚本：宿主自己的解释器执行，没有 JS 运行时、没有文件与 Node API，只能调用你授予的权限。需要联网的扩展也不能直接发请求，只能由宿主代理访问清单里声明的 https 域名。装上默认不启用。
             </p>
             <p class="section-desc">
-              可扩展面：曲库搜索与收藏、播放控制、播放事件、菜单命令、配色主题、歌词提供、定时器、文件类型解析器（先解码再交给官方解析器）。
-              写扩展请看仓库 <code>latex/扩展开发指南.tex</code>。
+              可扩展面：曲库搜索与收藏、播放控制（含音量/静音/模式/入队）、播放事件、菜单与曲目右键命令、配色主题、歌词提供、定时器、文件类型解析器、音源提供（搜索 + 代下载入库）、均衡器预设、私有持久化存储。写扩展请看仓库 <code>latex/扩展开发指南.tex</code>。
             </p>
 
             <div class="d-flex gap-2 mb-3">
@@ -589,9 +600,19 @@ onMounted(async () => {
                       <span class="ext-ver">v{{ ext.version }}</span>
                       <span
                         class="badge-flat"
-                        :class="ext.enabled ? (ext.status === 'error' ? 'badge-flat--danger' : 'badge-flat--ok') : ''"
+                        :class="
+                          ext.status === 'error' ? 'badge-flat--danger' : ext.enabled ? 'badge-flat--ok' : ''
+                        "
                       >
-                        {{ ext.enabled ? (ext.status === 'error' ? '出错' : '运行中') : '未启用' }}
+                        {{
+                          ext.status === 'error'
+                            ? ext.enabled
+                              ? '出错'
+                              : '出错（已停用）'
+                            : ext.enabled
+                              ? '运行中'
+                              : '未启用'
+                        }}
                       </span>
                     </div>
                     <div class="ext-desc">{{ ext.description || ext.id }}</div>
@@ -605,6 +626,22 @@ onMounted(async () => {
                         {{ f.name }}（{{ f.extensions.map((e) => '.' + e).join(' ') }}）
                       </span>
                       · 启用后重新扫描曲库即可识别
+                    </div>
+                    <div v-if="ext.sources && ext.sources.length" class="ext-meta">
+                      音源：
+                      <span v-for="s in ext.sources" :key="s.key" class="me-2" :title="s.description">{{ s.name }}</span>
+                    </div>
+                    <div v-if="ext.eqPresets && ext.eqPresets.length" class="ext-meta">
+                      均衡器预设：
+                      <span v-for="p in ext.eqPresets" :key="p.key" class="me-2">{{ p.name }}</span>
+                    </div>
+                    <div v-if="ext.trackCommands && ext.trackCommands.length" class="ext-meta">
+                      曲目菜单：
+                      <span v-for="c in ext.trackCommands" :key="c.id" class="me-2">{{ c.title }}</span>
+                    </div>
+                    <div v-if="ext.networkHosts && ext.networkHosts.length" class="ext-meta">
+                      可访问域名：
+                      <span v-for="host in ext.networkHosts" :key="host" class="me-2">{{ host }}</span>
                     </div>
                   </div>
                   <div class="ext-actions">
@@ -621,7 +658,18 @@ onMounted(async () => {
                   <div>标识：{{ ext.id }} · Lys 脚本 API v{{ ext.apiVersion }}</div>
                   <div>已授予：{{ ext.granted.join(', ') || '无' }}</div>
                   <div v-if="ext.lastError">最近错误：{{ ext.lastError }}</div>
-                  <div>错误计数：{{ ext.errors }}（连续 3 次自动停用）</div>
+                  <div>错误计数：{{ ext.errors }}（60 秒内累计 3 次自动停用）</div>
+                  <div v-if="ext.networkHosts?.length">网络白名单：{{ ext.networkHosts.join('、') }}（仅 https，重定向逐跳校验）</div>
+                  <div v-if="ext.logs?.length" style="margin-top: 6px">
+                    <div style="margin-bottom: 3px">最近日志（{{ ext.logs.length }} / 30）</div>
+                    <div
+                      v-for="(line, index) in ext.logs"
+                      :key="index"
+                      style="font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.55; color: var(--text-secondary); word-break: break-all"
+                    >
+                      {{ line }}
+                    </div>
+                  </div>
                 </div>
               </div>
               <p v-if="!extensions.list.length" class="section-desc">
@@ -657,7 +705,9 @@ onMounted(async () => {
 
           <template v-else>
             <h2 class="section-title">关于 Lyra</h2>
-            <p class="section-desc">离线本地音乐库。运行期不联网，不读取你目录外的文件。</p>
+            <p class="section-desc">
+              离线优先的本地音乐库：核心播放、曲库与转码不联网；只有你显式启用并授权的音源扩展，才能通过宿主代理访问清单声明的 https 域名。
+            </p>
 
             <table class="data-table mb-4">
               <tbody>

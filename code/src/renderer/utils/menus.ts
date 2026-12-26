@@ -12,6 +12,7 @@ import { usePlayerStore } from '../stores/player'
 import { usePlaylistStore } from '../stores/playlist'
 import { useTranscodeStore } from '../stores/transcode'
 import { useLibraryStore } from '../stores/library'
+import { useExtensionStore } from '../stores/extensions'
 import router from '../router'
 
 export interface TrackMenuOptions {
@@ -34,6 +35,7 @@ export function openTrackMenu(track: Track, x: number, y: number, options: Track
   const playlists = usePlaylistStore()
   const transcode = useTranscodeStore()
   const library = useLibraryStore()
+  const extensions = useExtensionStore()
 
   const items = [
     { label: '播放', action: () => void player.playList([track], 0) },
@@ -78,6 +80,28 @@ export function openTrackMenu(track: Track, x: number, y: number, options: Track
       }
     },
     { label: '在文件夹中显示', action: () => void window.lyra.shell.reveal(track.path) },
+    ...(extensions.trackCommands.length
+      ? [
+          { separator: true, label: '' },
+          { label: '扩展', header: true },
+          ...extensions.trackCommands.map((cmd) => ({
+            label: cmd.title,
+            action: () => {
+              // 只给扩展只读快照，路径与数据库字段不随菜单外传
+              void window.lyra.extensions
+                .runTrackCommand(cmd.extId, cmd.id, {
+                  id: track.id,
+                  title: track.title,
+                  artist: track.artist,
+                  album: track.album,
+                  durationMs: track.durationMs,
+                  codec: track.codec
+                })
+                .catch((err: unknown) => ui.toast((err as Error).message || '扩展命令执行失败', 'error'))
+            }
+          }))
+        ]
+      : []),
     ...(options.extra ?? []),
     ...(options.onRemove
       ? [

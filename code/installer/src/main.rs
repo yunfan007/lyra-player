@@ -5,12 +5,14 @@
 // - `App` 持有窗口、控件句柄、主题、字体和安装任务状态；
 // - `wndproc` 只做消息分派，绘制/布局/校验都在 `App` 方法里；
 // - 安装线程通过 `Arc<Mutex<JobState>>` 回报进度，UI 用 50ms 定时器轮询；
-// - `/S`、`--silent`、`/D=`、`--dir=` 走无窗口的 `run_silent`。
+// - `/S`、`--silent`、`/D=`、`--dir=` 走无窗口的 `run_silent`；
+// - `--version` / `--help` / `--pack ...` 走命令行分支，不创建窗口。
 //
 // 线程模型：所有 Win32 调用都在主线程；后台线程只做文件 IO，不碰 HWND。
 // 资源模型：App 通过 WM_CREATE 的 lpCreateParams 传入，WM_DESTROY 时 Box::from_raw 收回；
 // 字体/画刷在 Drop 里释放，避免 GDI 句柄泄漏。
 use std::ffi::c_void;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1449,12 +1451,83 @@ unsafe extern "system" fn wndproc(
  * GUI 分支：COM 单线程套间（Shell 对话框需要）→ 按 DPI 调整窗口尺寸 →
  * 注册窗口类 → 创建窗口 → 标准消息循环。
  */
+/** 命令行模式下尽量附着到父终端：GUI 子系统程序默认没有控制台，直接 println 会写不出去 */
+fn attach_parent_console() {
+    // 在重定向/管道场景下可能本来就有有效标准输出句柄，AttachConsole 失败也无妨
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+fn setup_help() -> String {
+    format!(
+        "Lyra Setup {}\n\
+\n\
+用法：\n\
+  Lyra-{}-Setup.exe                         打开图形安装界面\n\
+  Lyra-{}-Setup.exe /S /D=<目录>            静默安装到指定目录（--silent、--dir= 等价）\n\
+  Lyra-{}-Setup.exe --version              打印版本号后退出\n\
+  Lyra-{}-Setup.exe --help                 显示本帮助\n\
+  Lyra-{}-Setup.exe --pack --base <setup.exe> --payload <应用目录> --uninstaller <uninstall.exe> --output <输出.exe>\n\
+                                           把应用目录打进安装器负载（与 lyra-pack 参数相同）\n\
+\n\
+静默安装日志写入 %TEMP%\\LyraSetup.log；失败退出码为 1。",
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION"),
+    )
+}
+
+/**
+ * 处理不进入 GUI 的命令行入口。
+ * - `--version` / `-V`：输出 `Lyra Setup <版本>` 后退出；
+ * - `--help` / `-h`：输出用法后退出；
+ * - `--pack ...`：复用库里的打包实现，与独立 `lyra-pack.exe` 完全同参。
+ * 返回 true 表示已经处理完，应当直接结束进程。
+ */
+fn handle_cli(args: &[String]) -> bool {
+    let Some(first) = args.get(1) else {
+        return false;
+    };
+    let cmd = first.to_ascii_lowercase();
+    match cmd.as_str() {
+        "--version" | "-v" => {
+            attach_parent_console();
+            let _ = writeln!(std::io::stdout(), "Lyra Setup {}", env!("CARGO_PKG_VERSION"));
+            true
+        }
+        "--help" | "-h" => {
+            attach_parent_console();
+            let _ = write!(std::io::stdout(), "{}", setup_help());
+            true
+        }
+        "--pack" => {
+            attach_parent_console();
+            let rest: Vec<String> = args.iter().skip(2).cloned().collect();
+            if let Err(err) = lyra_setup::pack::run_from(rest) {
+                let _ = writeln!(std::io::stderr(), "lyra-setup --pack: {err}");
+                std::process::exit(1);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    // 先处理纯命令行参数：绝不能因为 --version / --help 弹出一个安装窗口
+    if handle_cli(&args) {
+        return;
+    }
+
     unsafe {
         CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
     }
 
-    let args: Vec<String> = std::env::args().collect();
     let silent = args.iter().any(|arg| {
         arg.eq_ignore_ascii_case("/S")
             || arg.eq_ignore_ascii_case("--silent")

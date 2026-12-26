@@ -16,11 +16,29 @@
 
 Lyra 不是“又一个网页套壳播放器”。它只做一件事：把你已经拥有、但被文件夹、乱码标签和缺失封面埋掉的音乐，重新变成一套顺手、安静、不联网的播放体验。
 
-- 不登录、不推送、不统计，运行期不碰网络
+- 不登录、不推送、不统计；核心播放链路完全离线
+- 只有你显式安装并启用的**音源扩展**才会联网，而且请求由宿主代发，只允许访问扩展清单里声明过的 HTTPS 域名
 - 扫描、搜索、播放、歌词、转码全部在本机完成
 - 界面按桌面程序做：自绘标题栏、可拖列宽、虚拟表格，不是把网页塞进窗口
 
-![Lyra 音乐库](docs/screenshots/01-library.png)
+
+## 1.6.0 更新
+
+- **TestMode 创建脚本**：新增 `tools/create-testmode.ps1`，按 `shared/testmode.ts` 的校验规则生成 `User / ID / Key / Auth` 写入程序目录的 `Authority`，关闭旧实例后以 `/TestMode` 启动；自动识别安装版、便携版，也支持 `-Mode Dev`、`-NoLaunch`、`-Remove`、`-Force` 与自定义凭证。`.gitignore` 忽略本地 `Authority`，不再在仓库里保留静态示例凭证
+- **扩展与音源稳定性**：文本响应按真实字节流限制 2 MB；重定向跨源时剥离 `Authorization`，POST 被改写成 GET 时移除 `Content-Type` 与请求体，并确保失败跳转也会释放响应体；音源下载加固并发目标名预占、同名任务去重、取消后重下、Windows 保留名、失败清理与超时状态，入库阶段通过显式 `ingesting` 标记展示状态并隐藏取消按钮，任务卡可直接定位文件
+- **扩展生命周期与存储**：加载失败时清理半注册状态；60 秒内 3 次错误熔断停用并保留诊断；私有存储改为先落盘再更新缓存、自动补目录、失败清理临时文件
+
+## 1.5.0 更新
+
+- **音源提供者**：新增 `lyra.sources.register({ id, name, description, search, resolve })` 扩展面，侧栏会随已启用的音源出现「音源」页：搜索、查看候选（格式、时长、大小）、逐个「下载并入库」。下载完成后自动走官方解析链（含标签、封面、类型解析扩展），曲目直接进音乐库
+- **网络只走宿主**：Lys 仍然不能直接联网。音源的搜索/解析返回「请求描述符」，由主进程代发 HTTPS 请求；清单必须同时声明 `network` 权限与 `networkHosts` 白名单，每一跳重定向都重新校验域名，只允许 GET/POST，文本响应上限 2 MB、超时 8 秒
+- **下载由宿主托管**：最多同时 2 个任务、单文件上限 512 MB、10 分钟超时；先写 `.part` 再原子重命名，重名自动追加 `(2)`，失败或取消不留半成品。下载目录可在「音源」页查看、更改、恢复默认或直接打开，默认是系统音乐目录下的 `Lyra 下载`
+- **扩展私有存储**：新增 `lyra.storage.get(key, fallback)` / `put(key, value)` / `remove(key)` / `keys()`，每个扩展一份独立 JSON 文件，单键 64 KB、总量 256 KB；卸载扩展时清空
+- **均衡器预设**：`lyra.eq.register({ id, name, bands, preamp })`，10 段增益，自动并入右栏声音页的预设下拉框，应用后与内置预设一样实时生效
+- **曲目右键命令**：`lyra.ui.trackCommand(id, title, fn)`，在曲目右键菜单「扩展」分组里追加命令；回调只拿到标题、艺人、专辑、时长等只读快照，不暴露磁盘路径
+- **播放控制更完整**：新增 `lyra.player.volume(0..1)`、`mute(bool)`、`mode('sequential' | 'repeat-all' | 'repeat-one' | 'shuffle')`、`enqueue(trackId, next)`、`playTrack(trackId)`；`lyra.ui.toast` 现在可以带 `normal / ok / warn / error` 级别
+- **诊断更直接**：设置页的扩展详情会保留最近 30 条 `lyra.log` 输出与最近一次错误，并展示新注册的音源、均衡器预设、曲目命令与可访问域名；扩展升级时如果权限或域名清单有变化，会强制停用并要求重新授权
+- **新增两个示例**：`lyra.wikimedia-source`（Wikimedia Commons 自由音频音源，演示描述符请求、JSON 解析与下载解析）与 `lyra.workbench-demo`（演示均衡器预设、曲目菜单、私有存储与入队下一首）
 
 ## 1.4.0 更新
 
@@ -72,7 +90,6 @@ Lyra 的工作，就是把这些东西整理到“可以随手点开”的程度
 
 主界面收进托盘、最小化、被游戏盖住，它都还在。非锁定状态带一条可拖动的进度条和上一首/暂停/下一首按钮，双击歌词暂停，右键调字号，锁定后鼠标穿透。`Ctrl + Alt + D` 全局开关，`Ctrl + Alt + L` 锁定/解锁；锁死后还可以在窗口内按 `Esc`，或点播放条上的锁图标解锁。没有时间轴歌词时显示“纯音乐 · 请欣赏”，不再把它当成错误。
 
-![正在播放](docs/screenshots/11-now-playing.png)
 
 ### 转码：不是“能转就行”
 
@@ -82,19 +99,30 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 
 加密格式（ncm / qmc / mflac / mgg / kgm / kwm / tm\*）默认在扫描、播放、转码三处统一拒绝，Lyra 内置不解密、不引导、不“帮你找工具”。但扩展系统留了一道正门：**文件类型解析器**。扩展可以登记后缀与文件头魔数，先在自己的沙箱里把文件解码成普通音频，再交给官方解析器完成标签、封面、播放与转码；解码结果缓存在用户数据目录的 `decoded\` 里，源文件一变就自动失效。没装解析器扩展时，行为与以前完全一致。
 
-![格式转码](docs/screenshots/07-tools.png)
 
 ### 扩展：不跑 JS，跑一门为它设计的小语言
 
-扩展写 **Lys**：长得像 JS，但不是 JS。没有 `eval`、没有 `require`、没有 Promise、没有原型链、没有文件与网络。能做什么，由 manifest 权限逐条决定；每次执行还有步数预算，写坏也坏不出框。
+扩展写 **Lys**：长得像 JS，但不是 JS。没有 `eval`、没有 `require`、没有 Promise、没有原型链、没有直接文件与网络访问。能做什么，由 manifest 权限逐条决定；每次执行还有步数预算，写坏也坏不出框。
 
 这不是为了炫技，而是因为“把 JS 关进沙箱”永远是在追漏洞。换一门从根上没有这些能力的语言，边界才是真的。
 
-扩展面现在已经铺得相当开：菜单命令、轻提示、配色主题、歌词兜底、播放器控制、播放/暂停/切歌事件、曲库查询与曲库事件、定时器、JSON 与一整套原生字节工具（XOR、RC4、AES-128-ECB），以及可以把加密容器接进官方解析链的文件类型解析器。
+扩展面现在已经铺得相当开：菜单命令、轻提示、配色主题、歌词兜底、播放器控制与事件、曲库查询与曲库事件、定时器、JSON 与一整套原生字节工具（XOR、RC4、AES-128-ECB）、加密容器的文件类型解析器、均衡器预设、曲目右键命令、扩展私有存储，以及由宿主代理网络的音源提供者。
 
-`code/examples/extensions/` 里有三个能直接导入的例子：**水墨主题**、**45 分钟后暂停**，以及一个完整的 **NCM 解码器**——纯 Lys 写成的改版 RC4 + AES-128-ECB 解密流程，导入启用后 `.ncm` 直接入库播放、还能转码。所有细节见 [`latex/扩展开发指南.tex`](latex/扩展开发指南.tex)。
+网络这一块值得单独说一句：**扩展本身依然没有 socket、没有 fetch、没有文件系统**。音源扩展能做的只是“描述一个请求 + 解析一段响应”，请求由宿主发出并逐跳校验 HTTPS 与白名单域名，响应大小、超时、请求头、下载落盘全部由宿主兜底。音源不是后门，只是一条被看守得很紧的扩展面。
 
-![扩展设置](docs/screenshots/09-settings-extensions.png)
+`code/examples/extensions/` 里有五个能直接导入的例子：**水墨主题**、**45 分钟后暂停**、完整的 **NCM 解码器**（纯 Lys 写成的改版 RC4 + AES-128-ECB 解密流程，导入启用后 `.ncm` 直接入库播放、还能转码），以及 1.5.0 新增的 **Wikimedia 自由音频音源**和**扩展工作台示例**。所有细节见 [`latex/扩展开发指南.tex`](latex/扩展开发指南.tex)。
+
+
+### 音源：扩展接进来，宿主把关网络
+
+装上带 `source:provide` 的音源扩展并授权后，侧栏会出现「音源」页。搜索时宿主按扩展描述发出请求、把响应交回扩展解析；点下载时宿主再解析出最终地址，流式写进下载目录，完成后自动入库。
+
+- 每个网络请求都要过三关：清单声明了 `network` 权限、URL 命中 `networkHosts` 白名单、走 `https://`
+- 重定向逐跳复核，302 跳到内网地址同样被拒；GET/POST 以外的请求方法、自定义 Cookie/Host 之类请求头都会被挡下
+- 下载任务有进度、可取消、有并发与体积上限；解析、下载、入库三步分开报错，下载成功但入库失败时会保留文件并说明原因
+- 扩展可以把自己的均衡器预设、曲目右键命令和私有键值数据一并带进来
+
+音源目录、下载任务与安全边界见 [`latex/扩展开发指南.tex`](latex/扩展开发指南.tex) 的「音源提供者」一节。
 
 ### C++ 只出现在该出现的地方
 
@@ -116,26 +144,25 @@ MP3 / M4A / FLAC / WAV / Opus / OGG / MP4，码率、采样率、声道、输出
 - 深浅双主题 × 三种强调色
 - 扩展只能覆盖颜色 token，改不了尺寸和布局
 
-![专辑](docs/screenshots/02-albums.png)
 
 ## 下载
 
-到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.4.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
+到 [Releases](https://github.com/yunfan007/lyra-player/releases/tag/v1.6.0) 取最新版；仓库里的 [`release/`](release/) 也保留同一份产物。
 
 | 包 | 适合谁 |
 | --- | --- |
-| [`Lyra-1.4.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.4.0/Lyra-1.4.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式；版本、安装位置与上一版本写入 `HKCU`，下次安装自动识别升级/修复，卸载走系统设置。 |
-| [`Lyra-1.4.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.4.0/Lyra-1.4.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
+| [`Lyra-1.6.0-Setup.exe`](https://github.com/yunfan007/lyra-player/releases/download/v1.6.0/Lyra-1.6.0-Setup.exe) | **安装版**。Rust 原生安装器，装进当前用户目录或自选目录，有开始菜单和桌面快捷方式；版本、安装位置与上一版本写入 `HKCU`，下次安装自动识别升级/修复，卸载走系统设置。 |
+| [`Lyra-1.6.0-portable-x64.zip`](https://github.com/yunfan007/lyra-player/releases/download/v1.6.0/Lyra-1.6.0-portable-x64.zip) | **便携版**。解压即用，不安装、不写注册表。数据在 exe 旁边的 `LyraData\`。 |
 
 两个包都**没有代码签名**。首次运行若被 SmartScreen 拦下，点“更多信息 → 仍要运行”。
 
 ### 三步开始
 
-1. 运行 `Lyra-1.4.0-Setup.exe`，或解压便携包后双击 exe
+1. 运行 `Lyra-1.6.0-Setup.exe`，或解压便携包后双击 exe
 2. 左侧「添加文件夹」，选你的音乐目录
 3. 双击任意一首
 
-安装版数据在 `%APPDATA%\lyra\`：`lyra.db`、`covers\`、`extensions\`、`decoded\`。便携版同样的东西在 `LyraData\`。
+安装版数据在 `%APPDATA%\lyra\`：`lyra.db`、`covers\`、`extensions\`（含扩展私有存储 `.storage\`）、`decoded\`。便携版同样的东西在 `LyraData\`。音源下载默认落在系统音乐目录的 `Lyra 下载\`，可以在「音源」页改。
 
 ## 从源码构建
 
@@ -162,10 +189,9 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 | `code/native/` | C++ Node-API：文件头嗅探 + Windows 音频硬件信息 |
 | `code/installer/` | Rust 原生 Windows 安装器与卸载器 |
 | `latex/` | 使用、编译、部署、扩展开发四份文档源 |
-| `docs/screenshots/` | README 与文档使用的界面截图 |
 | `code/examples/` | 可直接导入的 Lys 示例扩展 |
 | `assets/` | 图标、托盘图与品牌资源 |
-| `release/` | 1.4.0 安装包与便携包 |
+| `release/` | 1.6.0 安装包与便携包 |
 
 ## 文档
 
@@ -174,7 +200,7 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 | [`latex/使用指南.tex`](latex/使用指南.tex) | 建库、播放、歌单、歌词、快捷键 |
 | [`latex/编译指南.tex`](latex/编译指南.tex) | 环境、门禁、两种包、离线与排错 |
 | [`latex/部署文档.tex`](latex/部署文档.tex) | 安装、便携、数据迁移与发布验收 |
-| [`latex/扩展开发指南.tex`](latex/扩展开发指南.tex) | 清单、权限、Lys 语法、`lyra.*` API 与文件类型解析器 |
+| [`latex/扩展开发指南.tex`](latex/扩展开发指南.tex) | 清单、权限、Lys 语法、`lyra.*` API、解析器与音源提供者 |
 
 四份主文档用 XeLaTeX 编译，源文件都在 `latex/`。
 
@@ -190,6 +216,8 @@ npm run pack:win       # 原生模块 + 安装版 + 便携版到 code/release/
 - `.lrc` 只按 UTF-8 读，GBK 歌词请先转码
 - 旧版 JS 扩展不再加载，需要按 Lys 重写
 - 加密容器默认拒绝；要播放 `.ncm` 这类文件，得自己安装并授权对应的类型解析器扩展（仓库自带 NCM 示例），解析器也不能访问当前文件以外的任何路径
+- 扩展不能直接联网；音源扩展只能通过宿主代理访问清单里声明的 HTTPS 域名，且只有启用并授权 `network` 后才生效。音源下载的文件同样受本地曲库的格式校验约束
+- 音源下载任务列表不跨会话保留，已下载入库的曲目不受影响
 - 没有开发者工具，排障走 TestMode 或命令行 stderr
 
 ## 许可

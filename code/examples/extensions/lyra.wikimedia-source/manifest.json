@@ -1,0 +1,11 @@
+{
+  "id": "lyra.wikimedia-source",
+  "name": "Wikimedia 自由音频",
+  "version": "1.0.0",
+  "description": "从 Wikimedia Commons 搜索自由许可的音频；下载由 Lyra 宿主代理并逐跳校验域名，完成后自动入库。",
+  "author": "Dfrisc 俱乐部科技工作团",
+  "apiVersion": 2,
+  "main": "main.lys",
+  "permissions": ["source:provide", "network"],
+  "networkHosts": ["commons.wikimedia.org", "upload.wikimedia.org"]
+}

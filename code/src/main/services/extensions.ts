@@ -1,14 +1,30 @@
 import { BrowserWindow, dialog, shell } from 'electron'
 import { existsSync, mkdirSync, promises as fsp, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ExtensionInfo, ExtensionManifest, ExtensionPermission, PlayerSnapshot } from '@shared/types'
+import type {
+  ExtensionEqPresetInfo,
+  ExtensionInfo,
+  ExtensionManifest,
+  ExtensionPermission,
+  ExtensionSourceInfo,
+  ExtensionTrackCommandInfo,
+  PlayerSnapshot,
+  SourceTrackResult
+} from '@shared/types'
 import { CH } from '@shared/channels'
-import { EXTENSION_PERMISSIONS, isSafeEntry, manifestSchema } from '@shared/extension-manifest'
+import {
+  EXTENSION_PERMISSIONS,
+  isSafeEntry,
+  manifestSchema,
+  normalizeNetworkHosts
+} from '@shared/extension-manifest'
 import type { LysCallable } from '@shared/lys'
 import { getDb } from './db'
 import { invalidateDecodedForExtension, listTracks, setFavorite } from './library'
 import { ExtensionScript, type ScriptHooks } from './extension-script'
 import { clearDecodedForExtension, formatRegistry } from './format-resolvers'
+import { extensionStorage } from './extension-storage'
+import { sourceRegistry, type ResolvedSourceDownload } from './source-providers'
 
 /*
  * 扩展宿主。
@@ -45,6 +61,10 @@ interface HostEntry {
   status: 'stopped' | 'running' | 'error'
   commands: { id: string; title: string }[]
   themes: { id: string; name: string; tokens: Record<string, string> }[]
+  eqPresets: Omit<ExtensionEqPresetInfo, 'extId' | 'key'>[]
+  trackCommands: ExtensionTrackCommandInfo[]
+  /** 最近 30 条 lyra.log，给设置页的「诊断日志」用；重启清空，不落盘 */
+  logs: string[]
   lyrics: LysCallable | null
   script: ExtensionScript | null
   timers: Map<number, NodeJS.Timeout>
@@ -73,6 +93,9 @@ export class ExtensionHost {
     this.onChange = onChange
     // 进程启动时注册表一定是空的；清一遍防止测试/重载路径留下旧引用
     formatRegistry.clear()
+    sourceRegistry.clear()
+    // 私有键值存储目录：与扩展目录同级，但放在 .storage 子目录里避免和扩展 id 冲突
+    extensionStorage.configure(join(this.dir, '.storage'))
     for (const row of this.rows()) {
       if (row.enabled) this.start(row.id)
     }
@@ -98,6 +121,9 @@ export class ExtensionHost {
       status: 'stopped',
       commands: [],
       themes: [],
+      eqPresets: [],
+      trackCommands: [],
+      logs: [],
       lyrics: null,
       script: null,
       timers: new Map()
@@ -120,10 +146,12 @@ export class ExtensionHost {
       }
       let description = ''
       let author = ''
+      let networkHosts: string[] = []
       try {
         const manifest = this.readManifest(join(this.dir, row.id))
         description = manifest.description ?? ''
         author = manifest.author ?? ''
+        networkHosts = normalizeNetworkHosts(manifest.networkHosts)
       } catch {
         // 目录被删但数据库还在：保留一条可卸载的记录
       }
@@ -142,9 +170,87 @@ export class ExtensionHost {
         status: legacy ? 'error' : (entry?.status ?? 'stopped'),
         errors: entry?.errors ?? 0,
         lastError: legacy ? '旧版 JS 扩展已停止支持，请换用 .lys 脚本版' : (entry?.lastError ?? ''),
-        formats: legacy ? [] : formatRegistry.summariesForExt(row.id)
+        formats: legacy ? [] : formatRegistry.summariesForExt(row.id),
+        sources: legacy ? [] : sourceRegistry.summariesFor(row.id),
+        eqPresets: legacy
+          ? []
+          : (entry?.eqPresets ?? []).map((preset) => ({
+              extId: row.id,
+              id: preset.id,
+              key: `ext:${row.id}:${preset.id}`,
+              name: preset.name,
+              bands: [...preset.bands],
+              preamp: preset.preamp
+            })),
+        trackCommands: legacy ? [] : (entry?.trackCommands ?? []).map((cmd) => ({ ...cmd })),
+        networkHosts,
+        logs: legacy ? [] : [...(entry?.logs ?? [])]
       }
     })
+  }
+
+  /** 当前所有运行中扩展注册的音源提供者 */
+  sources(): ExtensionSourceInfo[] {
+    return sourceRegistry.summaries()
+  }
+
+  async searchSource(providerKey: string, keyword: string, offset = 0, limit = 20): Promise<SourceTrackResult[]> {
+    return sourceRegistry.search(providerKey, keyword, offset, limit)
+  }
+
+  async resolveSource(
+    providerKey: string,
+    item: SourceTrackResult,
+    signal?: AbortSignal
+  ): Promise<ResolvedSourceDownload> {
+    return sourceRegistry.resolveDownload(providerKey, item, signal)
+  }
+
+  /** 当前所有运行中扩展注册的均衡器预设 */
+  eqPresets(): ExtensionEqPresetInfo[] {
+    const out: ExtensionEqPresetInfo[] = []
+    for (const [extId, entry] of this.hosts) {
+      for (const preset of entry.eqPresets) {
+        out.push({
+          extId,
+          id: preset.id,
+          key: `ext:${extId}:${preset.id}`,
+          name: preset.name,
+          bands: [...preset.bands],
+          preamp: preset.preamp
+        })
+      }
+    }
+    return out
+  }
+
+  /** 当前所有运行中扩展注册的曲目右键命令 */
+  trackCommands(): ExtensionTrackCommandInfo[] {
+    const out: ExtensionTrackCommandInfo[] = []
+    for (const [extId, entry] of this.hosts) {
+      for (const cmd of entry.trackCommands) out.push({ extId, id: cmd.id, title: cmd.title })
+    }
+    return out
+  }
+
+  /** 执行曲目右键命令；track 只传只读快照，不含磁盘路径 */
+  runTrackCommand(extId: string, commandId: string, track: Record<string, unknown>): void {
+    const entry = this.hosts.get(extId)
+    if (!entry?.script) return
+    try {
+      // 只转发白名单字段，不信任渲染层传来的其它属性
+      const snapshot: Record<string, unknown> = {
+        id: typeof track?.id === 'number' ? track.id : 0,
+        title: typeof track?.title === 'string' ? track.title.slice(0, 300) : '',
+        artist: typeof track?.artist === 'string' ? track.artist.slice(0, 300) : '',
+        album: typeof track?.album === 'string' ? track.album.slice(0, 300) : '',
+        durationMs: typeof track?.durationMs === 'number' && Number.isFinite(track.durationMs) ? track.durationMs : 0,
+        codec: typeof track?.codec === 'string' ? track.codec.slice(0, 32) : ''
+      }
+      entry.script.runTrackCommand(commandId, snapshot)
+    } catch (err) {
+      this.registerError(extId, errorText(err))
+    }
   }
 
   themes(): { extId: string; id: string; name: string; tokens: Record<string, string> }[] {
@@ -199,6 +305,13 @@ export class ExtensionHost {
     }
     const target = join(this.dir, manifest.id)
     const staging = join(this.dir, `.incoming-${manifest.id}`)
+    // 升级前先记下旧清单允许访问的域名：新版本若悄悄扩大 networkHosts，也要重新授权
+    let oldNetworkHosts: string[] = []
+    try {
+      oldNetworkHosts = normalizeNetworkHosts(this.readManifest(target).networkHosts)
+    } catch {
+      oldNetworkHosts = []
+    }
     // 先拷到暂存目录再换上去：拷贝中途失败（文件被占用）时，已装的那一份还在
     await fsp.rm(staging, { recursive: true, force: true })
     try {
@@ -237,7 +350,10 @@ export class ExtensionHost {
       granted = []
     }
     const declared = manifest.permissions ?? []
+    const declaredHosts = normalizeNetworkHosts(manifest.networkHosts)
+    const hostsChanged = oldNetworkHosts.join(',') !== declaredHosts.join(',')
     const changed =
+      hostsChanged ||
       declared.some((permission) => !granted.includes(permission)) ||
       granted.some((permission) => !declared.includes(permission as ExtensionPermission))
     if (changed) {
@@ -246,7 +362,11 @@ export class ExtensionHost {
         .run('[]', manifest.id)
       this.stop(manifest.id)
       this.onChange()
-      return { ok: true, message: `已更新 ${manifest.name}：权限有变化，需重新启用并授权`, id: manifest.id }
+      return {
+        ok: true,
+        message: `已更新 ${manifest.name}：权限或可访问域名有变化，需重新启用并授权`,
+        id: manifest.id
+      }
     }
 
     // 权限没变但代码可能变了：正在运行的扩展要重启，否则用户看到「已更新」却还在跑旧脚本
@@ -282,9 +402,13 @@ export class ExtensionHost {
       grantedBefore = []
     }
     const missing = declared.filter((permission) => !grantedBefore.includes(permission))
+    const networkHosts = normalizeNetworkHosts(this.readManifest(join(this.dir, id)).networkHosts)
 
     if (missing.length) {
       const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+      const hostLines = networkHosts.length
+        ? `\n\n允许访问的域名（仅 https，每一跳都会校验）：\n${networkHosts.map((h) => `· ${h}`).join('\n')}`
+        : ''
       const options: Electron.MessageBoxOptions = {
         type: 'question',
         buttons: ['取消', '授予并启用'],
@@ -293,7 +417,7 @@ export class ExtensionHost {
         noLink: true,
         title: '扩展权限',
         message: `「${row.name}」请求以下权限`,
-        detail: `${missing.map((p) => `· ${describePermission(p)}`).join('\n')}\n\n拒绝则扩展保持停用。`,
+        detail: `${missing.map((p) => `· ${describePermission(p)}`).join('\n')}${hostLines}\n\n拒绝则扩展保持停用。`,
         checkboxLabel: undefined
       }
       const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
@@ -327,6 +451,7 @@ export class ExtensionHost {
     getDb().prepare('DELETE FROM extensions WHERE id = ?').run(id)
     clearDecodedForExtension(id)
     invalidateDecodedForExtension(id)
+    extensionStorage.clearExtension(id)
     await fsp.rm(join(this.dir, id), { recursive: true, force: true })
     this.onChange()
   }
@@ -359,12 +484,26 @@ export class ExtensionHost {
     this.hosts.set(id, entry)
 
     const granted = this.granted(id)
+    let manifest: ExtensionManifest
+    try {
+      manifest = this.readManifest(join(this.dir, id))
+    } catch (err) {
+      entry.status = 'error'
+      this.registerError(id, errorText(err))
+      this.onChange()
+      return
+    }
+    const networkHosts = normalizeNetworkHosts(manifest.networkHosts)
     const hooks: ScriptHooks = {
       hasPermission: (permission) => granted.has(permission),
-      log: (text) => console.log(`[ext:${id}] ${text}`),
+      log: (text) => {
+        console.log(`[ext:${id}] ${text}`)
+        this.appendLog(entry, text)
+      },
       playerState: () => this.playerState,
-      control: (action, arg) => {
-        this.sendToMain(CH.playerCommand, action === 'seek' ? { action, positionMs: arg } : { action })
+      control: (action, value) => {
+        // 所有控制动作统一带 value：seek 是毫秒，volume 是 0..1，mute 是布尔，mode 是字符串，曲目是 id
+        this.sendToMain(CH.playerCommand, value === undefined ? { action } : { action, value })
       },
       search: (query) => {
         // 扩展一次最多拿 200 条，且只返回精简字段：不给脚本暴露出完整路径/文件信息。
@@ -390,7 +529,7 @@ export class ExtensionHost {
         }
         this.onChange()
       },
-      toast: (text) => this.sendToMain(CH.extensionsToast, text),
+      toast: (text, level) => this.sendToMain(CH.extensionsToast, { text, level: level ?? 'normal' }),
       registerTheme: (themeId, name, tokens) => {
         const existingTheme = entry.themes.find((theme) => theme.id === themeId)
         if (existingTheme) Object.assign(existingTheme, { name, tokens })
@@ -449,36 +588,113 @@ export class ExtensionHost {
           }
         })
         this.onChange()
-      }
+      },
+      // 音源提供者：把脚本里的 search / resolve 包装成注册表可异步调用的入口。
+      // 网络请求由宿主代发并逐跳校验 networkHosts，脚本本身不接触 Node/HTTP。
+      registerSource: (source) => {
+        sourceRegistry.register({
+          extId: id,
+          id: source.id,
+          name: source.name,
+          description: source.description,
+          networkHosts,
+          canNetwork: () => granted.has('network'),
+          invokeSearch: (query) => {
+            const current = entry.script
+            if (!current) throw new Error('扩展已停止，无法执行音源搜索')
+            return current.invokeSource(source.search, query)
+          },
+          invokeResolve: (item) => {
+            const current = entry.script
+            if (!current) throw new Error('扩展已停止，无法解析下载地址')
+            return current.invokeSource(source.resolve, item)
+          },
+          invokeCallable: (fn, arg) => {
+            const current = entry.script
+            if (!current) throw new Error('扩展已停止，无法解析音源响应')
+            return current.invokeSourceCallable(fn, arg)
+          }
+        })
+        this.onChange()
+      },
+      // 均衡器预设：同一 id 重复注册视为覆盖，方便脚本用循环重建预设
+      registerEqPreset: (preset) => {
+        const existingPreset = entry.eqPresets.find((item) => item.id === preset.id)
+        if (existingPreset) Object.assign(existingPreset, preset)
+        else {
+          if (entry.eqPresets.length >= 16) throw new Error('一个扩展最多注册 16 个均衡器预设')
+          entry.eqPresets.push({ ...preset, bands: [...preset.bands] })
+        }
+        this.onChange()
+      },
+      // 曲目右键命令：脚本里的回调存表，宿主只记展示信息
+      registerTrackCommand: (commandId, title) => {
+        if (!entry.trackCommands.some((cmd) => cmd.id === commandId)) {
+          if (entry.trackCommands.length >= 40) throw new Error('一个扩展最多注册 40 条曲目菜单命令')
+          entry.trackCommands.push({ extId: id, id: commandId, title })
+        }
+        this.onChange()
+      },
+      storageGet: (key) => extensionStorage.get(id, key),
+      storageSet: (key, value) => extensionStorage.set(id, key, value),
+      storageRemove: (key) => extensionStorage.remove(id, key),
+      storageKeys: () => extensionStorage.keys(id)
     }
 
     const script = new ExtensionScript(hooks)
     entry.script = script
     try {
-      const manifest = this.readManifest(join(this.dir, id))
       script.load(join(this.dir, id), manifest.main)
       entry.status = 'running'
     } catch (err) {
-      // 加载阶段就失败，别显示成 running：界面要能看出这个扩展现在是坏的
+      // 加载阶段就失败，别显示成 running：界面要能看出这个扩展现在是坏的。
+      // 脚本可能已经执行了一部分并注册了音源/解析器/菜单，必须先撤销这些半成品，
+      // 否则界面仍会显示、甚至调用一个已经加载失败的扩展。
       entry.status = 'error'
+      this.detachRuntime(entry, id)
       this.registerError(id, errorText(err))
     }
     this.onChange()
   }
 
-  /** 停扩展：先清所有定时器，再丢脚本引用；不删数据库 enabled 状态（重启仍会恢复）。 */
-  private stop(id: string): void {
-    const entry = this.hosts.get(id)
-    if (!entry) return
+  /**
+   * 解绑运行态，但保留 entry 本身。
+   * 用于停用/卸载（随后删除 entry）和错误收尾（保留 status/errors/logs 给设置页展示）：
+   * - 清掉全部定时器，避免停用后回调还在跑；
+   * - 撤销类型解析器与音源注册，避免搜索/扫描继续调用已停止的脚本；
+   * - 清掉菜单命令、主题、均衡器预设、曲目命令与歌词回调，停用扩展不能继续露在界面里；
+   * - 丢脚本引用，让后续调用立刻发现扩展已停止。
+   */
+  private detachRuntime(entry: HostEntry, id: string): void {
     for (const handle of entry.timers.values()) {
       clearTimeout(handle)
       clearInterval(handle)
     }
     entry.timers.clear()
-    // 解析器注册表必须随扩展一起摘掉，否则停用后扫描/播放还会继续调用已卸载的脚本
     formatRegistry.unregisterExt(id)
+    sourceRegistry.unregisterExtension(id)
+    entry.commands = []
+    entry.themes = []
+    entry.eqPresets = []
+    entry.trackCommands = []
+    entry.lyrics = null
     entry.script = null
+  }
+
+  /** 停扩展：解绑运行态并删除 host entry；不删数据库 enabled 状态（重启仍会恢复）。 */
+  private stop(id: string): void {
+    const entry = this.hosts.get(id)
+    if (!entry) return
+    this.detachRuntime(entry, id)
+    // 私有存储不清：重新启用后扩展还应该记得自己的配置与 token
     this.hosts.delete(id)
+  }
+
+  /** 环形日志：给设置页诊断面板展示最近 30 条，不落盘、不写用户隐私数据 */
+  private appendLog(entry: HostEntry, text: string): void {
+    const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    entry.logs.push(`[${time}] ${String(text ?? '').slice(0, 500)}`)
+    if (entry.logs.length > 30) entry.logs.splice(0, entry.logs.length - 30)
   }
 
   /**
@@ -494,10 +710,13 @@ export class ExtensionHost {
     entry.errors += 1
     entry.lastErrorAt = now
     entry.lastError = message
+    this.appendLog(entry, `错误：${message}`)
     if (entry.errors >= 3) {
       entry.status = 'error'
       getDb().prepare('UPDATE extensions SET enabled = 0 WHERE id = ?').run(id)
-      this.stop(id)
+      // 熔断后只解绑运行态、保留 entry：设置页还能看到 status=error、最近错误与诊断日志。
+      // 之前直接 stop 会把 entry 删掉，界面只剩「已停用」，用户根本不知道为什么被停。
+      this.detachRuntime(entry, id)
     }
     this.onChange()
   }
@@ -604,12 +823,16 @@ export class ExtensionHost {
 
 const PERMISSION_LABELS: Record<string, string> = {
   'library:read': '读取曲库信息，监听扫描/播放记录事件，并可修改收藏状态',
-  'player:control': '控制播放（播放、暂停、上下曲、跳转）',
+  'player:control': '控制播放（播放、暂停、上下曲、跳转、音量、静音、播放模式、入队/播放指定曲目）',
   'player:events': '监听播放事件（切歌、播放、暂停、状态更新）',
   'ui:command': '在菜单里添加命令、弹出轻提示',
+  'ui:track': '在曲目右键菜单里添加动作（只拿到标题/艺术家等只读快照）',
   theme: '注册配色主题',
   'lyrics:provide': '为没有歌词的曲目提供歌词',
-  'format:provide': '注册文件类型解析器：读取待解析文件，把解码结果交给播放器继续处理'
+  'format:provide': '注册文件类型解析器：读取待解析文件，把解码结果交给播放器继续处理',
+  'source:provide': '注册音源提供者：在「音源」页搜索候选，并把选中项解析为下载地址',
+  'audio:eq': '注册均衡器预设（10 段增益，-12..12 dB）',
+  network: '通过宿主代理访问清单中 networkHosts 列出的 https 域名（不能直接联网）'
 }
 
 function describePermission(permission: string): string {

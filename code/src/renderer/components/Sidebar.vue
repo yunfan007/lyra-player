@@ -6,6 +6,7 @@ import { usePlayerStore } from '../stores/player'
 import { usePlaylistStore } from '../stores/playlist'
 import { useTestModeStore } from '../stores/testmode'
 import { useUiStore } from '../stores/ui'
+import { useExtensionStore } from '../stores/extensions'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,20 +14,28 @@ const library = useLibraryStore()
 const playlists = usePlaylistStore()
 const testmode = useTestModeStore()
 const ui = useUiStore()
+const extensions = useExtensionStore()
 /** 拖歌经过哪个歌单：给一条虚线框，落点有反馈 */
 const dragOverId = ref(0)
 
-const nav = computed(() => [
-  { name: 'library', label: '音乐库', icon: 'bi-collection', count: library.audioCount },
-  { name: 'favorites', label: '收藏', icon: 'bi-heart', count: library.favoriteCount },
-  { name: 'recent', label: '最近播放', icon: 'bi-clock-history', count: 0 },
-  { name: 'albums', label: '专辑', icon: 'bi-disc', count: library.albums.length || 0 },
-  { name: 'artists', label: '艺术家', icon: 'bi-person', count: library.artists.length || 0 },
-  { name: 'playlists', label: '歌单', icon: 'bi-list-ul', count: playlists.playlists.length },
-  { name: 'folder', label: '文件夹', icon: 'bi-folder2-open', count: 0 },
-  { name: 'video', label: '视频', icon: 'bi-camera-video', count: library.videoCount },
-  { name: 'search', label: '搜索', icon: 'bi-search', count: 0 }
-])
+const nav = computed(() => {
+  const items = [
+    { name: 'library', label: '音乐库', icon: 'bi-collection', count: library.audioCount },
+    { name: 'favorites', label: '收藏', icon: 'bi-heart', count: library.favoriteCount },
+    { name: 'recent', label: '最近播放', icon: 'bi-clock-history', count: 0 },
+    { name: 'albums', label: '专辑', icon: 'bi-disc', count: library.albums.length || 0 },
+    { name: 'artists', label: '艺术家', icon: 'bi-person', count: library.artists.length || 0 },
+    { name: 'playlists', label: '歌单', icon: 'bi-list-ul', count: playlists.playlists.length },
+    { name: 'folder', label: '文件夹', icon: 'bi-folder2-open', count: 0 },
+    { name: 'video', label: '视频', icon: 'bi-camera-video', count: library.videoCount },
+    { name: 'search', label: '搜索', icon: 'bi-search', count: 0 }
+  ]
+  // 只有装了声明 source:provide 的扩展才出现「音源」：平时不占侧栏，也不做空入口
+  if (extensions.sources.length) {
+    items.push({ name: 'sources', label: '音源', icon: 'bi-broadcast', count: extensions.sources.length })
+  }
+  return items
+})
 
 function go(name: string): void {
   void router.push({ name })

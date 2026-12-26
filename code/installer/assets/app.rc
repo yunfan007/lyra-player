@@ -1,4 +1,4 @@
-﻿#pragma code_page(65001)
+#pragma code_page(65001)
 1 ICON "app.ico"
 1 24 "app.manifest"
 
@@ -14,12 +14,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Dfrisc 俱乐部科技工作团"
       VALUE "FileDescription", "Lyra 安装程序"
-      VALUE "FileVersion", "1.4.0"
+      VALUE "FileVersion", "1.5.0"
       VALUE "InternalName", "lyra-setup"
       VALUE "LegalCopyright", "Copyright © 2026 Dfrisc 俱乐部科技工作团"
-      VALUE "OriginalFilename", "Lyra-1.4.0-Setup.exe"
+      VALUE "OriginalFilename", "Lyra-1.5.0-Setup.exe"
       VALUE "ProductName", "Lyra"
-      VALUE "ProductVersion", "1.4.0"
+      VALUE "ProductVersion", "1.5.0"
     END
   END
   BLOCK "VarFileInfo"

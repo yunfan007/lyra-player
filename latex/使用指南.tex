@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{使用指南}
-\renewcommand{\LyraVersion}{1.4.0}
+\renewcommand{\LyraVersion}{1.6.0}
 
 \begin{document}
 
@@ -45,18 +45,12 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 
 \section{界面地图}
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.94\linewidth]{01-library.png}
-  \caption{音乐库：左侧导航、中间虚拟表格、右侧歌词/信息/队列、底部播放条。}
-\end{figure}
-
 \begin{tabularx}{0.95\linewidth}{@{}lX@{}}
 \toprule
 区域 & 作用 \\
 \midrule
 标题栏（44px） & 品牌、文件/播放/视图/工具/帮助菜单、窗口按钮 \\
-侧栏（默认 232px） & 音乐库、收藏、专辑、艺术家、歌单、文件夹、视频、搜索；底部是格式转码与设置 \\
+侧栏（默认 232px） & 音乐库、收藏、专辑、艺术家、歌单、文件夹、视频、搜索；装有并启用了音源扩展时还会出现「音源」；底部是格式转码与设置 \\
 工具栏（48px） & 当前页标题、数量、搜索框、扫描按钮，以及选中项的操作 \\
 右栏（默认 340px） & 歌词、信息、队列、声音；可折叠 \\
 播放条（80px） & 曲目信息、传输键、进度、收藏、频谱、EQ、音量 \\
@@ -75,7 +69,7 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 \begin{itemize}
   \item \term{双击曲目}：插到当前曲目后面，并立刻播放。队列为空时，以当前列表起播；这首已经在队列里，就直接跳过去，不重复入队。
   \item \term{悬停}：鼠标划过任意一行，最左边浮出播放键；正在播放的那首显示暂停键。
-  \item \term{右键}：播放、下一首播放、加入队列、收藏、加入歌单、在文件夹中显示、转码此曲、从曲库移除。
+  \item \term{右键}：播放、下一首播放、加入队列、收藏、加入歌单、在文件夹中显示、转码此曲、从曲库移除；装了扩展时底部可能还有「扩展」分组，列出扩展注册的曲目命令（例如示例扩展的「下一首播放（扩展）」）。
   \item \term{拖拽}：把列表里的歌拖到侧栏歌单上，就是加入那个歌单。多选后拖动，整组一起加入。
 \end{itemize}
 
@@ -155,6 +149,21 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 
 如果安装并启用了提供对应「文件类型解析器」的扩展（例如示例 \code{lyra.ncm-decoder}），流程会先交给扩展解码成普通 MP3 / FLAC，再走官方的标签解析、封面提取、播放与转码；转码时 ffmpeg 读取的是解码结果，界面仍显示原始文件路径。解析失败的文件会进入「不支持的文件」，原因标为「解码失败」。解析器的开发方法见 \code{latex/扩展开发指南.tex}。
 
+\section{音源（扩展）}
+
+「音源」不是一个内置音乐平台，而是给扩展留的入口：安装并启用带音源能力的扩展后，侧栏出现「音源」页。仓库自带的 \code{lyra.wikimedia-source} 可以搜索 Wikimedia Commons 的自由许可音频。Lyra 本身不会主动访问网络。
+
+\begin{enumerate}
+  \item 在「设置 → 扩展」导入并启用音源扩展，确认它申请的权限（需要联网时还要授权 \code{network} 以及清单列出的域名）。首次启用后侧栏就会出现「音源」。
+  \item 在「音源」页顶部选择提供者，输入关键词搜索，下方列出候选：标题、艺人、时长、格式、大小。
+  \item 点某一行的「下载并入库」，右侧会生成一条下载任务，显示进度，可随时取消；全部完成后可以清理已结束任务。
+  \item 下载完成的曲目会自动入库，随后按钮变为「播放」，曲目也会出现在音乐库、专辑与搜索里。
+\end{enumerate}
+
+「音源」页还会显示下载目录，默认是系统音乐目录下的 \code{Lyra 下载}；可以点「更改」自选目录，也可以「恢复默认」或直接打开目录。下载同时最多 2 个任务，单文件上限 512 MB、超时 10 分钟；重名文件会自动追加 \code{(2)} 这样的序号，不会覆盖已有文件。
+
+如果下载完成但入库失败（例如文件其实不是可播放的音频），任务会标红并给出原因，文件会保留在下载目录中，不会白等一场。搜索或下载时的域名、权限相关报错也会清楚显示在页面或任务里。
+
 \section{快捷键与系统媒体键}
 
 \begin{tabularx}{0.95\linewidth}{@{}lX@{}}
@@ -197,9 +206,9 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 \midrule
 外观 & 主题（深色/浅色/跟随系统）、强调色、频谱动画、原生窗口边框、关闭到托盘、右栏开关 \\
 曲库 & 扫描目录管理、重新扫描全部、清空曲库索引、不支持的文件清单 \\
-声音 & 10 段 EQ（31Hz--16kHz，$\pm$12dB）、预设、输出音量与静音 \\
+声音 & 10 段 EQ（31Hz--16kHz，$\pm$12dB）、预设（含已启用扩展注册的预设）、输出音量与静音 \\
 转码 & 默认格式、码率、采样率、声道、模板、输出目录、冲突策略 \\
-扩展 & 导入、启用/停用、卸载、重新加载；卡片显示声明权限的中文标签与已注册的类型解析器；主题切换。扩展写 Lys，不写 JS，详见 \code{latex/扩展开发指南.tex} \\
+扩展 & 导入、启用/停用、卸载、重新加载；卡片显示声明权限的中文标签、已注册的类型解析器/音源/均衡器预设/曲目命令与可访问域名，展开详情还有最近 30 条日志与最近错误；主题切换。扩展写 Lys，不写 JS，详见 \code{latex/扩展开发指南.tex} \\
 关于 & 版本、Electron/Chromium/Node、ffmpeg 状态、输出设备、数据目录；开发组与作者署名、DOCA 许可声明、致谢（主要开源组件）；快捷键表 \\
 \bottomrule
 \end{tabularx}
@@ -211,9 +220,11 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 \begin{itemize}
   \item \code{lyra.db}：曲库、设置、歌单、收藏、播放记录（SQLite WAL 模式）
   \item \code{covers\textbackslash}：封面缓存
-  \item \code{extensions\textbackslash}：已安装扩展
+  \item \code{extensions\textbackslash}：已安装扩展；其中 \code{.storage\textbackslash} 是各扩展的私有键值数据，卸载扩展时对应文件会被清除
   \item \code{decoded\textbackslash}：扩展类型解析器写出的解码缓存（按扩展 id 分目录，可随时删除，下次扫描或播放时会重新生成）
 \end{itemize}
+
+音源下载的歌曲不在用户数据目录，而在下载目录里（默认系统音乐目录的 \code{Lyra 下载}），入库后与普通本地曲目一致；卸载 Lyra 不会自动删除该目录。
 
 换机器时拷走整个用户数据目录即可保留曲库与设置；音频文件路径变化后需要重新扫描。
 
@@ -222,6 +233,8 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 窗口里没有 \code{F12} 那一套：菜单里的「开发者工具」、快捷键、远程调试端口全部关掉。
 
 要看看里面发生了什么，用 \term{TestMode}：启动时加 \code{/TestMode}（或 \code{-TestMode}），并在 \code{Lyra.exe} 旁边放一份通过校验的 \code{Authority} 文件。通过校验后，左下角会多出「测试模式」，里面是状态快照、内存、播放器、曲库、窗口、扩展，以及主进程与界面的合并日志，还能一键导出报告。
+
+在仓库里也可以直接运行 \code{pwsh -NoProfile -File tools/create-testmode.ps1}：脚本会为已安装或便携版生成合格的 \code{Authority}，关闭旧实例并以测试模式启动；加 \code{-Mode Dev} 走开发目录，加 \code{-NoLaunch} 只写文件，加 \code{-Remove} 在排障结束后清理。
 
 它是给测试和排障用的，不是日常功能，所以默认不存在，也不随安装包发布。
 

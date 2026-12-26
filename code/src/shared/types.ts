@@ -187,9 +187,13 @@ export type ExtensionPermission =
   | 'player:control'
   | 'player:events'
   | 'ui:command'
+  | 'ui:track'
   | 'theme'
   | 'lyrics:provide'
   | 'format:provide'
+  | 'source:provide'
+  | 'audio:eq'
+  | 'network'
 
 /** 扩展在运行时注册的文件类型解析器摘要；设置页用它展示「这个扩展认哪些后缀」 */
 export interface ExtensionFormatInfo {
@@ -198,6 +202,35 @@ export interface ExtensionFormatInfo {
   extensions: string[]
   magic: string
   priority: number
+}
+
+/** 扩展注册的音源提供者摘要；设置页和「音源」页用它展示可搜索的来源 */
+export interface ExtensionSourceInfo {
+  extId: string
+  id: string
+  /** `<extId>/<id>`，跨扩展唯一，IPC 与界面都用它定位提供者 */
+  key: string
+  name: string
+  description: string
+  /** 清单里是否声明了可访问域名（真正能否联网还要看 network 权限是否授予） */
+  network: boolean
+}
+
+/** 扩展注册的均衡器预设摘要；10 段增益均为 -12..12 dB */
+export interface ExtensionEqPresetInfo {
+  extId: string
+  id: string
+  key: string
+  name: string
+  bands: number[]
+  preamp: number
+}
+
+/** 扩展注册的曲目右键菜单动作 */
+export interface ExtensionTrackCommandInfo {
+  extId: string
+  id: string
+  title: string
 }
 
 export interface ExtensionManifest {
@@ -211,6 +244,8 @@ export interface ExtensionManifest {
   /** 入口脚本，必须是 .lys */
   main: string
   permissions: ExtensionPermission[]
+  /** 允许扩展通过宿主代理访问的域名（支持 `*.example.com` 形式） */
+  networkHosts?: string[]
   contributes?: {
     commands?: { id: string; title: string }[]
   }
@@ -232,6 +267,66 @@ export interface ExtensionInfo {
   lastError: string
   /** 该扩展当前注册的类型解析器（未启用或已停用时为空） */
   formats: ExtensionFormatInfo[]
+  /** 该扩展当前注册的音源提供者 */
+  sources: ExtensionSourceInfo[]
+  /** 该扩展当前注册的均衡器预设 */
+  eqPresets: ExtensionEqPresetInfo[]
+  /** 该扩展当前注册的曲目右键命令 */
+  trackCommands: ExtensionTrackCommandInfo[]
+  /** 清单声明的允许访问域名，用于授权弹窗与设置页展示 */
+  networkHosts: string[]
+  /** 最近若干条 lyra.log 输出（环形缓冲，最多 30 条） */
+  logs: string[]
+}
+
+/** 音源搜索返回的一条候选；由扩展脚本归一化后交给界面展示 */
+export interface SourceTrackResult {
+  uid: string
+  title: string
+  artist: string
+  album: string
+  durationMs: number
+  /** 扩展推断的输出格式（没有则为空串，下载时再按 URL / 响应头判断） */
+  ext: string
+  quality: string
+  sizeBytes: number
+  /** 扩展自带的数据（例如真实下载地址），原样回传给 resolve，大小受限 */
+  extra?: unknown
+}
+
+export interface SourceSearchResult {
+  ok: boolean
+  providerKey: string
+  items: SourceTrackResult[]
+  message: string
+}
+
+export type SourceDownloadStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface SourceDownloadJob {
+  id: string
+  providerKey: string
+  providerName: string
+  uid: string
+  title: string
+  artist: string
+  status: SourceDownloadStatus
+  /** 文件已下载完成、正在走官方解析链入库；此阶段不支持取消 */
+  ingesting: boolean
+  progress: number
+  receivedBytes: number
+  totalBytes: number
+  targetPath: string
+  message: string
+  trackId: number | null
+  startedAt: number | null
+  finishedAt: number | null
+}
+
+/** 音源页页头展示的下载目录信息 */
+export interface SourcesInfo {
+  downloadDir: string
+  defaultDownloadDir: string
 }
 
 export interface ExtensionTheme {
@@ -311,6 +406,8 @@ export interface AppSettings {
   /** 桌面歌词窗：位置、锁定、字号 */
   desktopLyrics: DesktopLyricsState
   transcode: TranscodeOptions
+  /** 音源下载目录；空串表示使用系统音乐目录下的「Lyra 下载」 */
+  sourceDownloadDir: string
   spectrogram: boolean
 }
 

@@ -37,6 +37,8 @@ pub type BOOL = i32;
 pub const SW_HIDE: i32 = 0;
 pub const SW_SHOW: i32 = 5;
 pub const SW_SHOWNORMAL: i32 = 1;
+/// AttachConsole 的参数：附着到父进程（通常是启动我们的终端）已有的控制台
+pub const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
 
 // ---------------------------------------------------------------------------
 // 窗口消息：安装器只处理自己关心的少量消息，其余交给 DefWindowProcW。
@@ -346,6 +348,7 @@ pub const CLSCTX_INPROC_SERVER: u32 = 0x1;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
+    pub fn AttachConsole(dwProcessId: u32) -> BOOL;
     pub fn GetLastError() -> u32;
     pub fn GetLocalTime(time: *mut SYSTEMTIME);
 

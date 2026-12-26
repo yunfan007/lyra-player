@@ -60,6 +60,18 @@ export const CH = {
   /** 脚本扩展弹出的轻提示（走主界面已有的 toast，不再需要插件页面） */
   extensionsToast: 'extensions:toast',
   extensionsCommand: 'extensions:command',
+  /** 运行扩展注册的曲目右键命令，track 只传只读快照 */
+  extensionsRunTrackCommand: 'extensions:run-track-command',
+
+  /** 扩展音源：搜索、下载入库与任务队列 */
+  sourcesSearch: 'sources:search',
+  sourcesDownload: 'sources:download',
+  sourcesCancel: 'sources:cancel',
+  sourcesClear: 'sources:clear',
+  sourcesJobs: 'sources:jobs',
+  sourcesInfo: 'sources:info',
+  sourcesOpenDir: 'sources:open-dir',
+  sourcesProgress: 'sources:progress',
 
   lyricsRead: 'lyrics:read',
   subtitleRead: 'subtitle:read',

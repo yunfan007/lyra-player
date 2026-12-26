@@ -9,3 +9,6 @@ docs/pdf/
 *.log
 .DS_Store
 Thumbs.db
+
+# TestMode 本地凭证，只放在程序目录，不提交到仓库。
+Authority

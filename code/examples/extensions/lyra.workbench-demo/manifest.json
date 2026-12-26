@@ -1,0 +1,10 @@
+{
+  "id": "lyra.workbench-demo",
+  "name": "扩展工作台示例",
+  "version": "1.0.0",
+  "description": "演示均衡器预设、曲目右键命令、私有存储与扩展播放控制（入队下一首）。",
+  "author": "Dfrisc 俱乐部科技工作团",
+  "apiVersion": 2,
+  "main": "main.lys",
+  "permissions": ["audio:eq", "ui:track", "ui:command", "player:control"]
+}
