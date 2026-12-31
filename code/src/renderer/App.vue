@@ -9,6 +9,7 @@ import RightPanel from './components/RightPanel.vue'
 import ContextMenu from './components/ContextMenu.vue'
 import PromptDialog from './components/PromptDialog.vue'
 import ToastLayer from './components/ToastLayer.vue'
+import EducationView from './views/EducationView.vue'
 import { useSettingsStore } from './stores/settings'
 import { useLibraryStore } from './stores/library'
 import { usePlayerStore } from './stores/player'
@@ -17,6 +18,7 @@ import { useTranscodeStore } from './stores/transcode'
 import { useExtensionStore } from './stores/extensions'
 import { useDesktopLyricsStore } from './stores/desktop-lyrics'
 import { useTestModeStore } from './stores/testmode'
+import { useEducationStore } from './stores/education'
 import { useUiStore } from './stores/ui'
 import { emitBus } from './utils/bus'
 import type { Track } from '@shared/types'
@@ -35,8 +37,12 @@ const transcode = useTranscodeStore()
 const extensions = useExtensionStore()
 const desktopLyrics = useDesktopLyricsStore()
 const testmode = useTestModeStore()
+const education = useEducationStore()
 const ui = useUiStore()
 
+/** 设置读取完成前先不渲染任何界面：避免启动时普通界面闪一下再切到课堂界面 */
+const settingsReady = ref(false)
+const educationVisible = computed(() => settingsReady.value && education.visible)
 const rightTab = computed({
   get: () => ui.rightTab,
   set: (value: string) => ui.setRightTab(value as typeof ui.rightTab)
@@ -121,6 +127,37 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === ' ' && !typing && !closestControl(event.target)) {
     event.preventDefault()
     void player.toggle()
+    return
+  }
+  // 课堂界面是教室大屏：只保留播放控制，屏蔽搜索、转码、设置等普通界面快捷键
+  if (educationVisible.value) {
+    if (mod && event.key === 'ArrowRight' && !typing) {
+      event.preventDefault()
+      void player.next()
+      return
+    }
+    if (mod && event.key === 'ArrowLeft' && !typing) {
+      event.preventDefault()
+      void player.prev()
+      return
+    }
+    if (mod && event.key === 'ArrowUp' && !typing) {
+      event.preventDefault()
+      player.setVolume(Math.min(1, settings.data.volume + 0.05))
+      return
+    }
+    if (mod && event.key === 'ArrowDown' && !typing) {
+      event.preventDefault()
+      player.setVolume(Math.max(0, settings.data.volume - 0.05))
+      return
+    }
+    if (!typing && event.key === 'ArrowRight') {
+      player.seek(player.positionMs + 5000)
+      return
+    }
+    if (!typing && event.key === 'ArrowLeft') {
+      player.seek(Math.max(0, player.positionMs - 5000))
+    }
     return
   }
   if (mod && event.key.toLowerCase() === 'o') {
@@ -238,6 +275,8 @@ onMounted(async () => {
   }
 
   await step('读取设置', () => settings.load())
+  education.initializeAtStartup()
+  settingsReady.value = true
   ui.rightTab = settings.data.rightTab
   await step('读取程序信息', async () => {
     const info = await window.lyra.app.info()
@@ -259,6 +298,10 @@ onMounted(async () => {
   await step('连接 TestMode', () => testmode.load())
   // 桌面歌词窗已经开着（上次退出时就是开的）：把播放位置接上
   await step('连接桌面歌词', () => desktopLyrics.start())
+  // 课堂大屏不需要悬浮歌词：启动进入课堂界面时把上次残留的歌词窗收起
+  if (educationVisible.value && desktopLyrics.open) {
+    await step('关闭桌面歌词', () => desktopLyrics.close())
+  }
 
   if (library.folders.length === 0) {
     ui.flash('先添加一个音乐文件夹，Lyra 会自动建库', 'normal')
@@ -322,14 +365,26 @@ watch(
   () => [player.current?.title, player.current?.artist] as const,
   () => {
     const track = player.current
-    document.title = track ? `${track.title || '未命名'}${track.artist ? ` · ${track.artist}` : ''} — Lyra` : 'Lyra'
+    document.title = track
+      ? `${track.title || '未命名'}${track.artist ? ` · ${track.artist}` : ''} — Lyra`
+      : 'Lyra'
   },
   { immediate: true }
 )
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'app-shell--native': nativeFrame }">
+  <div v-if="!settingsReady" class="app-shell app-shell--boot"></div>
+  <div
+    v-else-if="educationVisible"
+    class="app-shell app-shell--education"
+    :class="{ 'app-shell--native': nativeFrame }"
+  >
+    <EducationView :native-frame="nativeFrame" />
+    <PromptDialog />
+    <ToastLayer />
+  </div>
+  <div v-else class="app-shell" :class="{ 'app-shell--native': nativeFrame }">
     <TitleBar v-if="!nativeFrame" />
     <div class="app-body">
       <Sidebar />

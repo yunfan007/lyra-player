@@ -576,6 +576,16 @@ export function registerIpc(ctx: Ctx): void {
     const win = BrowserWindow.fromWebContents(event.sender)
     return win?.isMaximized() ?? false
   })
+  ipcMain.handle(CH.winIsFullscreen, (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return win?.isFullScreen() ?? false
+  })
+  ipcMain.handle(CH.winSetFullscreen, (event, fullscreen: unknown) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return false
+    win.setFullScreen(Boolean(fullscreen))
+    return win.isFullScreen()
+  })
 }
 
 /** 重建应用菜单；主题/语言等状态变化后调用，避免旧菜单停留在过时文案。 */

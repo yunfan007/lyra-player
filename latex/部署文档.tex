@@ -1,7 +1,7 @@
-﻿\documentclass[11pt,a4paper,fontset=windows]{ctexart}
+\documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{部署文档}
-\renewcommand{\LyraVersion}{1.6.0}
+\renewcommand{\LyraVersion}{1.7.0}
 
 \begin{document}
 
@@ -18,8 +18,8 @@
 \toprule
 形态 & 适合 \\
 \midrule
-安装版 \code{Lyra-1.6.0-Setup.exe} & 长期使用。Rust 原生安装器，开始菜单/桌面快捷方式，卸载走系统设置或安装目录的 \code{uninstall.exe}，数据在 \code{\%APPDATA\%\textbackslash lyra\textbackslash} \\
-便携版 \code{Lyra-1.6.0-portable-x64.zip} & U 盘、临时机器、带走即用。解压后数据在 exe 旁 \code{LyraData\textbackslash} \\
+安装版 \code{Lyra-1.7.0-Setup.exe} & 长期使用。Rust 原生安装器，开始菜单/桌面快捷方式，卸载走系统设置或安装目录的 \code{uninstall.exe}，数据在 \code{\%APPDATA\%\textbackslash lyra\textbackslash} \\
+便携版 \code{Lyra-1.7.0-portable-x64.zip} & U 盘、临时机器、带走即用。解压后数据在 exe 旁 \code{LyraData\textbackslash} \\
 绿色目录 \code{win-unpacked\textbackslash} & 开发和验收。双击 \code{Lyra.exe} 直接跑，但不属于正式分发形态 \\
 \bottomrule
 \end{tabularx}
@@ -59,9 +59,9 @@ npm run pack:win
 
 \begin{itemize}
   \item \code{release\textbackslash win-unpacked\textbackslash}：绿色目录，双击 \code{Lyra.exe} 直接跑（数据仍走默认用户目录）
-  \item \code{release\textbackslash Lyra-1.6.0-Setup.exe}：Rust 原生安装包，内含负载与 \code{uninstall.exe}
-  \item \code{release\textbackslash Lyra-1.6.0-portable-x64.exe}：便携版自解压单文件
-  \item \code{release\textbackslash Lyra-1.6.0-portable-x64.zip}：对外分发的便携包
+  \item \code{release\textbackslash Lyra-1.7.0-Setup.exe}：Rust 原生安装包，内含负载与 \code{uninstall.exe}
+  \item \code{release\textbackslash Lyra-1.7.0-portable-x64.exe}：便携版自解压单文件
+  \item \code{release\textbackslash Lyra-1.7.0-portable-x64.zip}：对外分发的便携包
 \end{itemize}
 
 \subsection{国内网络}
@@ -206,37 +206,37 @@ Windows 会锁住正在运行的 exe 和 \code{better\_sqlite3.node}。升级/�
 
 \section{发布资产与校验}
 
-1.6.0 的两个对外资产：
+1.7.0 的两个对外资产：
 
 \begin{lstlisting}
-Lyra-1.6.0-Setup.exe
-Lyra-1.6.0-portable-x64.zip
+Lyra-1.7.0-Setup.exe
+Lyra-1.7.0-portable-x64.zip
 \end{lstlisting}
 
-具体的 SHA-256 与字节数在每次打包后由 \code{Get-FileHash} / \code{Get-Item} 生成，记录到 Release 说明；不要沿用旧版本的 hash。安装器内置应用负载，体积约 173 MB；便携 zip 约 111 MB。
+具体的 SHA-256 与字节数在每次打包后由 \code{Get-FileHash} / \code{Get-Item} 生成，记录到 Release 说明；不要沿用旧版本的 hash。安装器内置应用负载，体积约 164 MB；便携 zip 约 107 MB。
 
-1.6.0 本次实测：
+1.7.0 本次实测：
 
 \begin{lstlisting}
-Lyra-1.6.0-Setup.exe
-  bytes    181,276,415
-  SHA-256  2F8F8BFC320265239E378AA446CBB5C9A888958500BA80E0866AB455435E1C7B
+Lyra-1.7.0-Setup.exe
+  bytes    171,694,934
+  SHA-256  EFF5C93DC26248481A7EDFA270A4A16F7450E94FEA5AA83F8C567C72CEB0275B
 
-Lyra-1.6.0-portable-x64.zip
-  bytes    116,800,607
-  SHA-256  DD58FB5F98C87A29B8D14A9B26F113026161661BB92D9AE1D5EE9F4E6ACB73C0
+Lyra-1.7.0-portable-x64.zip
+  bytes    112,291,511
+  SHA-256  009A9AE2CC98C24D326BF2E986678731DE9EEB0887B3B8775E50AAD089E06915
 \end{lstlisting}
 
 \begin{tabularx}{0.95\linewidth}{@{}lX@{}}
 \toprule
 文件 & 说明 \\
 \midrule
-\code{Lyra-1.6.0-Setup.exe} & Rust 原生安装版，含内置负载与卸载器 \\
-\code{Lyra-1.6.0-portable-x64.zip} & 便携包，内含 exe / README / LICENSE \\
+\code{Lyra-1.7.0-Setup.exe} & Rust 原生安装版，含内置负载与卸载器 \\
+\code{Lyra-1.7.0-portable-x64.zip} & 便携包，内含 exe / README / LICENSE \\
 \bottomrule
 \end{tabularx}
 
-发布页地址为 \href{https://github.com/yunfan007/lyra-player/releases/tag/v1.6.0}{GitHub Releases}，正式上传后生效；两个包都未签名，如果 SmartScreen 提示，属于预期行为，不是文件损坏。
+发布页地址为 \href{https://github.com/yunfan007/lyra-player/releases/tag/v1.7.0}{GitHub Releases}，正式上传后生效；两个包都未签名，如果 SmartScreen 提示，属于预期行为，不是文件损坏。
 
 \section{故障处理}
 

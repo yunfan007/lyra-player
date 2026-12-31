@@ -170,7 +170,9 @@ const api: LyraApi = {
     minimize: () => ipcRenderer.send(CH.winMinimize),
     toggleMaximize: () => ipcRenderer.send(CH.winMaximize),
     close: () => ipcRenderer.send(CH.winClose),
-    isMaximized: () => ipcRenderer.invoke(CH.winIsMaximized)
+    isMaximized: () => ipcRenderer.invoke(CH.winIsMaximized),
+    isFullscreen: () => ipcRenderer.invoke(CH.winIsFullscreen),
+    setFullscreen: (fullscreen: boolean) => ipcRenderer.invoke(CH.winSetFullscreen, fullscreen)
   },
   app: {
     info: () => ipcRenderer.invoke(CH.appInfo),

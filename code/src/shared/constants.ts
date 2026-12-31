@@ -49,7 +49,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
     conflict: 'skip'
   },
   sourceDownloadDir: '',
-  spectrogram: true
+  spectrogram: true,
+  educationMode: {
+    enabled: false
+  }
 }
 
 export const DEFAULT_WINDOW_STATE: WindowState = {

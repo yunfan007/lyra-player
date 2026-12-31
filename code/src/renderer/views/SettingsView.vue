@@ -8,12 +8,14 @@
  * 维护提示：改动本组件时优先保持既有交互与视觉密度，不要在这里引入跨层业务。
  */
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import type { AppSettings, ExtensionInfo } from '@shared/types'
 import { useSettingsStore } from '../stores/settings'
 import { useLibraryStore } from '../stores/library'
 import { useExtensionStore } from '../stores/extensions'
 import { useTranscodeStore } from '../stores/transcode'
 import { useDesktopLyricsStore } from '../stores/desktop-lyrics'
+import { useEducationStore } from '../stores/education'
 import { useUiStore } from '../stores/ui'
 import { basename } from '@shared/media'
 import { eqPresetLabel } from '@shared/constants'
@@ -23,18 +25,21 @@ const library = useLibraryStore()
 const extensions = useExtensionStore()
 const transcode = useTranscodeStore()
 const desktopLyrics = useDesktopLyricsStore()
+const education = useEducationStore()
 const ui = useUiStore()
+const route = useRoute()
 
 const tabs = [
   { key: 'appearance', label: '外观' },
   { key: 'library', label: '曲库' },
   { key: 'sound', label: '声音' },
+  { key: 'education', label: '教育模式' },
   { key: 'transcode', label: '转码' },
   { key: 'extensions', label: '扩展' },
   { key: 'about', label: '关于' }
 ] as const
 
-const active = ref<string>('appearance')
+const active = ref<string>(route.query.tab === 'education' ? 'education' : 'appearance')
 const info = ref<Awaited<ReturnType<typeof window.lyra.app.info>> | null>(null)
 const expanded = ref<string>('')
 
@@ -106,6 +111,18 @@ const THANKS: [string, string][] = [
 async function update(patch: Partial<AppSettings>): Promise<void> {
   try {
     await settings.update(patch)
+  } catch (err) {
+    ui.flash((err as Error).message || '设置保存失败', 'error')
+  }
+}
+
+async function setEducationEnabled(enabled: boolean): Promise<void> {
+  try {
+    await settings.update({ educationMode: { enabled } })
+    ui.toast(
+      enabled ? '已开启：下次启动直接进入大屏音频界面' : '已关闭：下次启动进入普通播放器界面',
+      'normal'
+    )
   } catch (err) {
     ui.flash((err as Error).message || '设置保存失败', 'error')
   }
@@ -524,6 +541,54 @@ onMounted(async () => {
                 <option value="repeat-one">单曲循环</option>
                 <option value="shuffle">随机播放</option>
               </select>
+            </div>
+          </template>
+
+          <template v-else-if="active === 'education'">
+            <h2 class="section-title">教育模式</h2>
+            <p class="section-desc">
+              教育模式不是独立入口，也不是额外教学工具，只是 Lyra 的一个启动界面选项：开启后，每次启动使用一套不像音乐播放器的大屏音频播放界面；关闭后启动回到普通播放器。
+            </p>
+            <div class="setting-row">
+              <div class="setting-label">
+                <span class="name">启动时进入教育模式</span>
+                <span class="hint">
+                  切换只影响下次启动，不打断当前会话；下次启动时直接进入大屏音频界面，不经过侧栏、播放条和专辑封面。要临时回普通界面，可在界面顶部点「普通界面」。
+                </span>
+              </div>
+              <label class="switch">
+                <input
+                  type="checkbox"
+                  :checked="settings.data.educationMode.enabled"
+                  @change="setEducationEnabled(($event.target as HTMLInputElement).checked)"
+                />
+                <span>{{ settings.data.educationMode.enabled ? '已开启' : '已关闭' }}</span>
+              </label>
+            </div>
+            <div v-if="settings.data.educationMode.enabled" class="setting-row">
+              <div class="setting-label">
+                <span class="name">现在进入</span>
+                <span class="hint">不用等到下次启动，立即切换到大屏音频界面；进入后可在顶部「设置」回到这里关闭</span>
+              </div>
+              <button class="btn-lyra btn-lyra--primary" @click="education.enterNow()">
+                <i class="bi bi-mortarboard"></i> 现在进入大屏界面
+              </button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">
+                <span class="name">大屏界面内容</span>
+                <span class="hint">
+                  只有基础播放：大号当前音频标题、艺术家/专辑、进度与时间、上一首/下一首、矩形大号播放暂停键、音量与静音；右侧是播放列表与音频库（搜索、播放、加入列表）。不显示专辑封面和复杂播放器面板，也没有语速、A-B 复读等额外功能。
+                </span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">
+                <span class="name">大屏界面按键</span>
+                <span class="hint">
+                  空格播放/暂停；← / → 快退/快进 5 秒；Ctrl+← / → 上一首/下一首；Ctrl+↑ / ↓ 音量 ±5%。顶部「设置」回到本页关闭启动选项，「普通界面」临时切回普通播放器且不改启动设置。
+                </span>
+              </div>
             </div>
           </template>
 

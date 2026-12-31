@@ -216,7 +216,10 @@ export const usePlayerStore = defineStore('player', {
     },
     async toggle() {
       if (!this.current) {
-        if (this.queue.length) await this.loadCurrent(true)
+        if (this.queue.length) {
+          if (this.index < 0) this.index = 0
+          await this.loadCurrent(true)
+        }
         return
       }
       if (this.playing) this.pause()
@@ -224,7 +227,10 @@ export const usePlayerStore = defineStore('player', {
     },
     async resume() {
       if (!this.current) {
-        if (this.queue.length) await this.loadCurrent(true)
+        if (this.queue.length) {
+          if (this.index < 0) this.index = 0
+          await this.loadCurrent(true)
+        }
         return
       }
       if (this.ensureVideoStage()) return

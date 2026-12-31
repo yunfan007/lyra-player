@@ -114,6 +114,8 @@ export const CH = {
   winMaximize: 'win:maximize',
   winClose: 'win:close',
   winIsMaximized: 'win:is-maximized',
+  winSetFullscreen: 'win:set-fullscreen',
+  winIsFullscreen: 'win:is-fullscreen',
   winStateChanged: 'win:state-changed',
   appInfo: 'app:info',
   /** 取走主进程攒下的待打开文件列表（启动参数或第二实例传入） */

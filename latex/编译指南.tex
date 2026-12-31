@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{编译指南}
-\renewcommand{\LyraVersion}{1.6.0}
+\renewcommand{\LyraVersion}{1.7.0}
 
 \begin{document}
 
@@ -222,7 +222,7 @@ portable:
 静默模式适合自动化验收：
 
 \begin{lstlisting}
-release\Lyra-1.6.0-Setup.exe /S /D=C:\Tools\Lyra
+release\Lyra-1.7.0-Setup.exe /S /D=C:\Tools\Lyra
 C:\Tools\Lyra\uninstall.exe /S
 \end{lstlisting}
 
@@ -231,12 +231,12 @@ C:\Tools\Lyra\uninstall.exe /S
 安装器本体还提供不进入 GUI 的命令行入口：
 
 \begin{lstlisting}
-release\Lyra-1.6.0-Setup.exe --version
-release\Lyra-1.6.0-Setup.exe --help
-release\Lyra-1.6.0-Setup.exe --pack --base <setup.exe> --payload <应用目录> --uninstaller <uninstall.exe> --output <输出.exe>
+release\Lyra-1.7.0-Setup.exe --version
+release\Lyra-1.7.0-Setup.exe --help
+release\Lyra-1.7.0-Setup.exe --pack --base <setup.exe> --payload <应用目录> --uninstaller <uninstall.exe> --output <输出.exe>
 \end{lstlisting}
 
-\code{--version} 输出 \code{Lyra Setup 1.6.0} 后以退出码 0 结束；\code{--help} 列出全部参数；\code{--pack} 与独立的 \code{lyra-pack.exe} 参数一致，把应用目录写入安装器负载。安装器是 GUI 子系统程序，在 PowerShell 里直接调用会异步返回且不经过管道输出；需要捕获输出时用重定向（如 \code{Start-Process -RedirectStandardOutput}）或在 \code{cmd /c} 下运行。
+\code{--version} 输出 \code{Lyra Setup 1.7.0} 后以退出码 0 结束；\code{--help} 列出全部参数；\code{--pack} 与独立的 \code{lyra-pack.exe} 参数一致，把应用目录写入安装器负载。安装器是 GUI 子系统程序，在 PowerShell 里直接调用会异步返回且不经过管道输出；需要捕获输出时用重定向（如 \code{Start-Process -RedirectStandardOutput}）或在 \code{cmd /c} 下运行。
 
 \section{C++ 原生模块}
 
@@ -442,9 +442,9 @@ npm run pack:win
 \section{产物自检}
 
 \begin{lstlisting}
-Get-Item release\Lyra-1.6.0-Setup.exe, release\Lyra-1.6.0-portable-x64.zip |
+Get-Item release\Lyra-1.7.0-Setup.exe, release\Lyra-1.7.0-portable-x64.zip |
   Select-Object Name, Length
-Get-FileHash release\Lyra-1.6.0-Setup.exe, release\Lyra-1.6.0-portable-x64.zip -Algorithm SHA256
+Get-FileHash release\Lyra-1.7.0-Setup.exe, release\Lyra-1.7.0-portable-x64.zip -Algorithm SHA256
 \end{lstlisting}
 
 便携版发行包不是裸 exe，而是把便携版 exe、README 和 LICENSE 打成一个 zip：
@@ -452,9 +452,9 @@ Get-FileHash release\Lyra-1.6.0-Setup.exe, release\Lyra-1.6.0-portable-x64.zip -
 \begin{lstlisting}
 $stage = 'release\portable-staging'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-Copy-Item release\Lyra-1.6.0-portable-x64.exe $stage
+Copy-Item release\Lyra-1.7.0-portable-x64.exe $stage
 Copy-Item README.md, LICENSE.md $stage
-Compress-Archive -Path "$stage\*" -DestinationPath release\Lyra-1.6.0-portable-x64.zip -Force
+Compress-Archive -Path "$stage\*" -DestinationPath release\Lyra-1.7.0-portable-x64.zip -Force
 Remove-Item -Recurse -Force $stage
 \end{lstlisting}
 
@@ -469,7 +469,7 @@ node -e "const a=require('@electron/asar');const p='release/win-unpacked/resourc
 安装版冒烟：
 
 \begin{enumerate}
-  \item 双击 \code{Lyra-1.6.0-Setup.exe}，选一个带空格和中文的目录，确认能装完；
+  \item 双击 \code{Lyra-1.7.0-Setup.exe}，选一个带空格和中文的目录，确认能装完；
   \item 启动后看任务栏与开始菜单图标是否为新图标；
   \item 关闭窗口应收进托盘（默认 \code{closeToTray} 开），托盘右键能退出；
   \item 设置页能看到版本号与安装路径；TestMode 能显示 C++ 嗅探器已加载；
@@ -479,7 +479,7 @@ node -e "const a=require('@electron/asar');const p='release/win-unpacked/resourc
 安装器也可以先跑静默冒烟，不弹窗：
 
 \begin{lstlisting}
-release\Lyra-1.6.0-Setup.exe /S /D=$env:TEMP\LyraSmoke
+release\Lyra-1.7.0-Setup.exe /S /D=$env:TEMP\LyraSmoke
 Get-Content $env:TEMP\LyraSetup.log -Tail 5
 $env:TEMP\LyraSmoke\uninstall.exe /S
 \end{lstlisting}

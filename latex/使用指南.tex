@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper,fontset=windows]{ctexart}
 \usepackage{lyra-doc}
 \renewcommand{\LyraDocKind}{使用指南}
-\renewcommand{\LyraVersion}{1.6.0}
+\renewcommand{\LyraVersion}{1.7.0}
 
 \begin{document}
 
@@ -80,6 +80,19 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 \subsection{播放模式与进度}
 
 播放条最左的模式图标点开是四项菜单：顺序播放、列表循环、单曲循环、随机播放。当前模式会打勾，选择后立即生效并写入设置。拖动进度条可以跳转；\code{Left}、\code{Right} 快退/快进 5 秒。
+
+\section{教育模式（大屏音频界面）}
+
+教育模式不是独立入口，也不是额外教学工具，而是设置里的一个启动界面选项。在「设置 → 教育模式」开启「启动时进入教育模式」后，Lyra 每次启动直接进入一套不像音乐播放器的大屏音频界面，不经过侧栏、播放条和专辑封面；关闭后启动回到普通播放器。设置页切换只影响下次启动，也可以点「现在进入大屏界面」立即切换。
+
+\begin{itemize}
+  \item \term{界面外观}：课本纸白 + 教学绿的大屏终端配色，大号当前音频标题、艺术家/专辑、进度与时间；不显示专辑封面和复杂播放器面板。
+  \item \term{基础控制}：矩形大按钮上一首/下一首与播放暂停，音量、静音与音量滑块；只保留基础播放能力，不含语速、A-B 复读等额外教学功能。
+  \item \term{播放列表与音频库}：右侧「播放列表」可跳播、移除或清空；「音频库」可搜索标题/艺术家/专辑，点音频直接播放，点「+」加入播放列表；空库时可添加音频文件夹或重新扫描。
+  \item \term{全屏与返回}：顶部「全屏显示」一键切换全屏；「普通界面」二次确认后临时回到普通播放器且不改启动设置，下次启动仍进入大屏界面；「设置」直接回到 设置 → 教育模式 关闭该选项。
+\end{itemize}
+
+启动进入大屏界面时自动关闭桌面歌词。大屏界面按键保留基础播放控制：\code{Space} 播放/暂停、\code{Left}/\code{Right} 快退/快进 5 秒、\code{Ctrl+Left}/\code{Ctrl+Right} 上一首/下一首、\code{Ctrl+Up}/\code{Ctrl+Down} 音量。
 
 \section{找到音乐}
 
@@ -207,6 +220,7 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 外观 & 主题（深色/浅色/跟随系统）、强调色、频谱动画、原生窗口边框、关闭到托盘、右栏开关 \\
 曲库 & 扫描目录管理、重新扫描全部、清空曲库索引、不支持的文件清单 \\
 声音 & 10 段 EQ（31Hz--16kHz，$\pm$12dB）、预设（含已启用扩展注册的预设）、输出音量与静音 \\
+教育模式 & 「启动时进入教育模式」开关（只影响下次启动）、「现在进入大屏界面」按钮与外观/基础控制说明；不提供额外教学功能，进入后自动关闭桌面歌词，顶部「设置」可回本页关闭启动选项 \\
 转码 & 默认格式、码率、采样率、声道、模板、输出目录、冲突策略 \\
 扩展 & 导入、启用/停用、卸载、重新加载；卡片显示声明权限的中文标签、已注册的类型解析器/音源/均衡器预设/曲目命令与可访问域名，展开详情还有最近 30 条日志与最近错误；主题切换。扩展写 Lys，不写 JS，详见 \code{latex/扩展开发指南.tex} \\
 关于 & 版本、Electron/Chromium/Node、ffmpeg 状态、输出设备、数据目录；开发组与作者署名、DOCA 许可声明、致谢（主要开源组件）；快捷键表 \\
@@ -257,13 +271,14 @@ Windows 10/11 用 \code{UserChoice}（新版系统还有 \code{UserChoiceLatest}
 
 \section{一页速查}
 
-\begin{lyratip}[最常用的五件事]
+\begin{lyratip}[最常用的六件事]
 \begin{enumerate}
   \item \code{Ctrl+O} 添加文件夹；
   \item 双击歌曲立刻播放，悬停行首的播放键也可以；
   \item \code{Ctrl+F} 搜索，\code{Ctrl+L} 定位当前曲；
   \item \code{Ctrl+Alt+D} 开关桌面歌词，\code{Ctrl+Alt+L} 锁定/解锁；
-  \item 关闭按钮只是收进托盘，真正退出在托盘右键菜单。
+  \item 关闭按钮只是收进托盘，真正退出在托盘右键菜单；
+  \item 想在教室一体机上开机即用：在 设置 → 教育模式 开启「启动时进入教育模式」。
 \end{enumerate}
 \end{lyratip}
 

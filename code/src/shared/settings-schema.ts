@@ -40,6 +40,11 @@ export const settingsSchema = z.object({
     .optional(),
   spectrogram: z.boolean().optional(),
   sourceDownloadDir: z.string().max(1024).optional(),
+  educationMode: z
+    .object({
+      enabled: z.boolean()
+    })
+    .optional(),
   transcode: z
     .object({
       format: z.enum(['mp3', 'flac', 'wav', 'm4a', 'opus', 'ogg', 'mp4']),

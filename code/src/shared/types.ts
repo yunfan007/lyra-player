@@ -383,6 +383,11 @@ export interface PlayerSnapshot {
   durationMs: number
 }
 
+/** 教育模式：仅控制启动时是否进入更不像音乐播放器的大屏音频界面。 */
+export interface EducationModeSettings {
+  enabled: boolean
+}
+
 export interface AppSettings {
   theme: 'dark' | 'light' | 'system'
   accent: 'amber' | 'aurora' | 'plum'
@@ -409,6 +414,7 @@ export interface AppSettings {
   /** 音源下载目录；空串表示使用系统音乐目录下的「Lyra 下载」 */
   sourceDownloadDir: string
   spectrogram: boolean
+  educationMode: EducationModeSettings
 }
 
 export interface WindowState {

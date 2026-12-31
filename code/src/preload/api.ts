@@ -188,6 +188,8 @@ export interface LyraApi {
     toggleMaximize(): void
     close(): void
     isMaximized(): Promise<boolean>
+    isFullscreen(): Promise<boolean>
+    setFullscreen(fullscreen: boolean): Promise<boolean>
   }
   app: {
     info(): Promise<AppInfo>

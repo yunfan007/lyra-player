@@ -184,6 +184,19 @@
   grid-template-rows: 1fr var(--playerbar-h) var(--statusbar-h);
 }
 
+/* 教育模式：内部 EducationView 自己撑满整窗，不再保留标题栏/播放条/状态栏网格 */
+.app-shell--education {
+  display: block;
+  grid-template-rows: 1fr;
+  height: 100vh;
+}
+
+.app-shell--boot {
+  display: block;
+  grid-template-rows: 1fr;
+  height: 100vh;
+}
+
 .app-body {
   display: flex;
   min-width: 0;
